@@ -17,3 +17,12 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+
+praxis:
+  registry:
+    # Set to true (e.g. --praxis.registry.load=true) to upsert the registry into `sources` on startup.
+    load: false
+    # Relative to the backend/ working directory.
+    path: ../docs/source-registry.md
+    # Downloaded files; local_filename is matched against these (exact name, else two-digit prefix).
+    sources-dir: ../data/sources
