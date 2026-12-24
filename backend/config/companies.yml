@@ -1,0 +1,24 @@
+# Companies the tutor recognises in questions (read by CompanyResolver; edit here, not in code).
+# registry-name must equal "Company or publisher" in docs/source-registry.md.
+# Aliases match whole words. Aliases with no lowercase letters (tickers, P&G) match case-sensitively,
+# so "PG" does not match "pg" inside other text; names match case-insensitively.
+companies:
+  - name: Apple
+    registry-name: Apple Inc.
+    aliases: [Apple, AAPL]
+  - name: Microsoft
+    registry-name: Microsoft Corporation
+    aliases: [Microsoft, MSFT]
+  - name: JPMorgan Chase
+    registry-name: JPMorgan Chase & Co.
+    aliases: [JPMorgan Chase, JPMorgan, JP Morgan, JPM, Chase]
+  - name: Walmart
+    registry-name: Walmart Inc.
+    aliases: [Walmart, WMT]
+  - name: Procter & Gamble
+    registry-name: Procter & Gamble Co.
+    aliases: [Procter & Gamble, Procter and Gamble, P&G, PG]
+
+# Dropped from the search text of a question that names companies, e.g. "Compare Apple and Microsoft risk factors".
+# Full-text search requires every word to match, so these words would otherwise exclude every passage.
+comparison-words: [compare, compared, comparing, comparison, versus, vs, between, difference, differences, contrast]

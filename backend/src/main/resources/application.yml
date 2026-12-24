@@ -26,3 +26,10 @@ praxis:
     path: ../docs/source-registry.md
     # Downloaded files; local_filename is matched against these (exact name, else two-digit prefix).
     sources-dir: ../data/sources
+  # Set to true (e.g. --praxis.ingest=true) to extract, chunk and index files in sources-dir on startup.
+  ingest: false
+  # With ingest=true: re-extract every file even if its content_hash is unchanged (after changing extraction code).
+  ingest-force: false
+  companies:
+    # Company names and aliases used to scope searches. Relative to the backend/ working directory.
+    file: config/companies.yml

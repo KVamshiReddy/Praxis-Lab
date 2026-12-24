@@ -6,10 +6,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /** Loads the registry at startup when praxis.registry.load=true. */
 @Component
+@Order(1)
 @ConditionalOnProperty(name = "praxis.registry.load", havingValue = "true")
 public class SourceRegistryLoadRunner implements ApplicationRunner {
 
