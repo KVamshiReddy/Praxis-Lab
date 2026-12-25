@@ -33,3 +33,6 @@ praxis:
   companies:
     # Company names and aliases used to scope searches. Relative to the backend/ working directory.
     file: config/companies.yml
+  search:
+    # Finance wording synonyms applied to search terms. Relative to the backend/ working directory.
+    synonyms-file: config/synonyms.yml

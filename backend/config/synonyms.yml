@@ -1,0 +1,14 @@
+# Search synonyms for common finance wording (read by the retriever; edit here, not in code).
+# A question word on the left also matches the words on the right. Matching is on whole words, case-insensitive.
+# Applied only to the search text of a question, never to the documents. Keep this list short.
+grow: [increase, increased]
+grew: [increase, increased]
+growth: [increase, increased]
+rise: [increase, increased]
+rose: [increase, increased]
+fall: [decrease, decreased]
+fell: [decrease, decreased]
+drop: [decrease, decreased]
+decline: [decrease, decreased]
+revenue: [net sales]
+profit: [net income, earnings]

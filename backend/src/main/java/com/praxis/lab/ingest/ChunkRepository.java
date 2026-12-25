@@ -12,8 +12,8 @@ public class ChunkRepository {
 			String title, String localFilename, String contentHash, int chunkCount) {
 	}
 
-	/** A chunk plus the provenance line stored beside it. */
-	public record StoredChunk(Chunker.Chunk chunk, String contextHeader) {
+	/** A chunk plus the provenance line and heading words stored beside it. */
+	public record StoredChunk(Chunker.Chunk chunk, String contextHeader, String heading) {
 	}
 
 	public record SectionStat(String section, int chunks, int tokens) {
@@ -43,8 +43,8 @@ public class ChunkRepository {
 	public void replaceChunks(long sourceId, List<StoredChunk> chunks, String contentHash) {
 		jdbc.update("DELETE FROM chunks WHERE source_id = ?", sourceId);
 		jdbc.batchUpdate("""
-				INSERT INTO chunks (source_id, chunk_no, section, page, text, token_estimate, context_header)
-				VALUES (?, ?, ?, ?, ?, ?, ?)
+				INSERT INTO chunks (source_id, chunk_no, section, page, text, token_estimate, context_header, heading)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 				""", chunks, 500, (ps, sc) -> {
 					Chunker.Chunk c = sc.chunk();
 					ps.setLong(1, sourceId);
@@ -54,6 +54,7 @@ public class ChunkRepository {
 					ps.setString(5, c.text());
 					ps.setInt(6, c.tokenEstimate());
 					ps.setString(7, sc.contextHeader());
+					ps.setString(8, sc.heading());
 				});
 		jdbc.update("UPDATE sources SET content_hash = ?, ingested_at = now() WHERE id = ?", contentHash, sourceId);
 	}

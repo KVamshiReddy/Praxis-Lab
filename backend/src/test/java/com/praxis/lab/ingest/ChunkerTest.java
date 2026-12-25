@@ -106,4 +106,19 @@ class ChunkerTest {
 		assertThat(chunks.get(2).text()).startsWith("Table: Note 14 Segment Information\n(in millions)\n");
 	}
 
+
+	@Test
+	void proseChunksCarryNearestHeadingLine() {
+		List<Chunker.Chunk> chunks = Chunker.chunk(List.of(
+				new Block.Labeled("Item 7 MD&A", new Block.Paragraph("CREDIT RISK MANAGEMENT", null)),
+				new Block.Labeled("Item 7 MD&A", new Block.Paragraph(prose(150, "c"), null)),
+				new Block.Labeled("Item 7 MD&A", new Block.Paragraph("JPMorgan Chase & Co./2025 Form 10-K 53", null)),
+				new Block.Labeled("Item 8", new Block.Paragraph("Text in a new section.", null))));
+		assertThat(chunks.get(0).heading()).isEqualTo("CREDIT RISK MANAGEMENT");
+		assertThat(chunks.get(1).heading()).isEqualTo("CREDIT RISK MANAGEMENT"); // later chunk, same heading
+		assertThat(chunks.get(chunks.size() - 1).heading()).isNull();             // reset on section change
+		assertThat(Chunker.isHeadingLike("Net sales increased 5% in the quarter.")).isFalse();
+		assertThat(Chunker.isHeadingLike("The Procter & Gamble Company 23")).isFalse();
+	}
+
 }

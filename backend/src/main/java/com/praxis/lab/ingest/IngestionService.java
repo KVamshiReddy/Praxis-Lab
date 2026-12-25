@@ -95,10 +95,22 @@ public class IngestionService {
 		List<Block.Labeled> labeled = label(blocks, s, pdf);
 		List<ChunkRepository.StoredChunk> chunks = Chunker.chunk(labeled).stream()
 			.map(c -> new ChunkRepository.StoredChunk(c, ContextHeader.build(s.companyOrPublisher(), s.docType(),
-					s.period(), c.section(), c.subsection(), c.units())))
+					s.period(), c.section(), c.subsection(), c.units()), headingWords(c)))
 			.toList();
 		tx.executeWithoutResult(status -> repository.replaceChunks(s.id(), chunks, hash));
 		return summarize(s, Outcome.INGESTED, List.of());
+	}
+
+	/** Note title plus table title / nearest heading line; indexed with extra weight (V5). */
+	static String headingWords(Chunker.Chunk c) {
+		List<String> parts = new ArrayList<>();
+		if (c.subsection() != null) {
+			parts.add(c.subsection());
+		}
+		if (c.heading() != null && !c.heading().equals(c.subsection())) {
+			parts.add(c.heading());
+		}
+		return parts.isEmpty() ? null : String.join(" | ", parts);
 	}
 
 	static List<Block.Labeled> label(List<Block> blocks, ChunkRepository.SourceForIngest s, boolean pdf) {

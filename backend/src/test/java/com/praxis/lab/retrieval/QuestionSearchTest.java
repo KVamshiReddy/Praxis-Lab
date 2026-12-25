@@ -25,7 +25,7 @@ class QuestionSearchTest {
 			List<RetrievedChunk> out = new ArrayList<>();
 			String company = filter.companies().isEmpty() ? null : filter.companies().get(0);
 			for (int i = 0; i < limit; i++) {
-				out.add(new RetrievedChunk(i, 1, 1, company, "t", "s", "h", null, i, 1.0, "x"));
+				out.add(new RetrievedChunk(i, 1, 1, company, "t", "s", "h", null, i, 1.0, "x", "all"));
 			}
 			return out;
 		}

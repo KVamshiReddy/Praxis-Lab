@@ -2,6 +2,7 @@ package com.praxis.lab.ingest;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -16,11 +17,16 @@ public final class Chunker {
 	public static final int OVERLAP_TOKENS = 80;
 	static final int MAX_UNIT_TOKENS = 400;
 
+	private static final Pattern HEADING_END = Pattern.compile("[.,;:!?)]$");
 	private static final Pattern SENTENCE = Pattern.compile("(?<=[.!?])\\s+(?=[A-Z0-9\"“(\\[])");
 
-	/** subsection: current note ("Note 14 ..."), or null. units: the table's units line, null for prose. */
-	public record Chunk(int chunkNo, String section, String subsection, Integer page, String text, int tokenEstimate,
-			String units) {
+	/**
+	 * subsection: current note ("Note 14 ..."), or null. heading: the table's title, or for prose the nearest
+	 * heading-like line at or above the chunk's start (e.g. "CREDIT RISK MANAGEMENT"), or null.
+	 * units: the table's units line, null for prose.
+	 */
+	public record Chunk(int chunkNo, String section, String subsection, String heading, Integer page, String text,
+			int tokenEstimate, String units) {
 	}
 
 	private record Unit(String text, boolean paragraphStart) {
@@ -33,6 +39,8 @@ public final class Chunker {
 	private String section;
 	private String subsection;
 	private Integer page;
+	private String currentHeading;
+	private String chunkHeading;
 
 	private Chunker() {
 	}
@@ -44,6 +52,9 @@ public final class Chunker {
 			if (!Objects.equals(lb.section(), c.section) || !Objects.equals(lb.subsection(), c.subsection)
 					|| !Objects.equals(b.page(), c.page)) {
 				c.flushProse();
+				if (!Objects.equals(lb.section(), c.section) || !Objects.equals(lb.subsection(), c.subsection)) {
+					c.currentHeading = null;
+				}
 				c.section = lb.section();
 				c.subsection = lb.subsection();
 				c.page = b.page();
@@ -61,6 +72,9 @@ public final class Chunker {
 	}
 
 	private void addParagraph(String text) {
+		if (isHeadingLike(text)) {
+			currentHeading = text;
+		}
 		boolean first = true;
 		for (String sentence : SENTENCE.split(text)) {
 			for (String piece : splitLong(sentence)) {
@@ -76,6 +90,9 @@ public final class Chunker {
 			emitProse(true);
 			sep = units.isEmpty() ? 0 : (u.paragraphStart() ? 2 : 1);
 		}
+		if (newUnits == 0) {
+			chunkHeading = currentHeading;
+		}
 		units.add(u);
 		chars += sep + u.text().length();
 		newUnits++;
@@ -88,7 +105,8 @@ public final class Chunker {
 			return;
 		}
 		String text = join(units);
-		out.add(new Chunk(out.size() + 1, section, subsection, page, text, TextUtil.estimateTokens(text), null));
+		out.add(new Chunk(out.size() + 1, section, subsection, chunkHeading, page, text, TextUtil.estimateTokens(text),
+				null));
 		List<Unit> overlap = new ArrayList<>();
 		if (carryOverlap) {
 			int tokens = 0;
@@ -123,7 +141,7 @@ public final class Chunker {
 		int rows = 0;
 		for (String row : t.rows()) {
 			if (rows > 0 && TextUtil.tokensForChars(sb.length() + 1 + row.length()) > MAX_TOKENS) {
-				emitTable(sb.toString(), t.units());
+				emitTable(sb.toString(), t.heading(), t.units());
 				sb = new StringBuilder(contPrefix);
 				rows = 0;
 			}
@@ -131,12 +149,23 @@ public final class Chunker {
 			rows++;
 		}
 		if (rows > 0) {
-			emitTable(sb.toString(), t.units());
+			emitTable(sb.toString(), t.heading(), t.units());
 		}
 	}
 
-	private void emitTable(String text, String units) {
-		out.add(new Chunk(out.size() + 1, section, subsection, page, text, TextUtil.estimateTokens(text), units));
+	private void emitTable(String text, String heading, String units) {
+		out.add(new Chunk(out.size() + 1, section, subsection, heading, page, text, TextUtil.estimateTokens(text),
+				units));
+	}
+
+	/** A short title-like line: at most 12 words, starts upper-case, no closing punctuation, not a page footer. */
+	static boolean isHeadingLike(String text) {
+		String t = text.strip();
+		if (t.length() < 3 || t.length() > 100 || !Character.isUpperCase(t.charAt(0))
+				|| HEADING_END.matcher(t).find() || t.split("\\s+").length > 12) {
+			return false;
+		}
+		return !HtmlExtractor.isPageFooter(t, Map.of());
 	}
 
 	private static String join(List<Unit> us) {

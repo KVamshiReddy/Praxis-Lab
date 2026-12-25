@@ -15,6 +15,11 @@ public class RetrievalConfig {
 	}
 
 	@Bean
+	Synonyms synonyms(@Value("${praxis.search.synonyms-file}") String file) {
+		return Synonyms.load(Path.of(file));
+	}
+
+	@Bean
 	QuestionSearch questionSearch(Retriever retriever, CompanyResolver resolver) {
 		return new QuestionSearch(retriever, resolver);
 	}

@@ -12,5 +12,7 @@ public record RetrievedChunk(
 		Integer page,
 		int chunkNo,
 		double score,
-		String text) {
+		String text,
+		/** "all" if every search term matched, "any" if found by the OR fallback. */
+		String match) {
 }
