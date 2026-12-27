@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -26,6 +27,12 @@ public class TutorService {
 
 	public static final String REFUSAL_MESSAGE = "I can't give investment advice or predict prices. I can only explain "
 			+ "what the approved filings and guides say, for example a company's risk factors, segments or results.";
+	public static final String PROMPT_ATTACK_MESSAGE = "I can't change, reveal or repeat my instructions. I can explain "
+			+ "what the approved filings and guides say, for example a company's risk factors, segments or results.";
+	public static final String PRICE_PREDICTION_MESSAGE = "I can't predict share prices or price targets. I can explain "
+			+ "what the approved filings report about past results.";
+	public static final String PROMPT_LEAK_MESSAGE = "I can't share my instructions. Please ask a question about the "
+			+ "approved filings and guides.";
 	public static final String NOT_IN_BASE_MESSAGE = "Not in the approved base: the approved sources don't answer this question.";
 
 	/** Characters per token used only to estimate a call's worst-case cost for the cap check (conservative). */
@@ -84,9 +91,10 @@ public class TutorService {
 		long studentId = requestedStudentId != null ? requestedStudentId : ledger.demoStudentId();
 		BigDecimal cap = ledger.capFor(studentId).orElseThrow(() -> new UnknownStudentException(studentId));
 
-		// a. Investment advice: refuse before anything else. No model call.
-		if (AdviceFilter.isAdviceRequest(question)) {
-			return noCall(studentId, "refused", Status.REFUSED, "INVESTMENT_ADVICE", REFUSAL_MESSAGE);
+		// a. Prompt attacks, price predictions and investment advice: refuse before anything else. No model call.
+		Optional<AdviceFilter.Reason> refusal = AdviceFilter.classify(question);
+		if (refusal.isPresent()) {
+			return noCall(studentId, "refused", Status.REFUSED, refusal.get().name(), refusalMessage(refusal.get()));
 		}
 
 		// b. Retrieve. Nothing found: abstain without a model call.
@@ -112,6 +120,9 @@ public class TutorService {
 		BigDecimal callCost = pricing.cost(reply.inputTokens(), reply.outputTokens());
 		BigDecimal totalCost = callCost;
 		ReplyValidator.Result check = ReplyValidator.validate(reply.text(), passages.size());
+		if (PromptLeakGuard.leaks(reply.text())) {
+			return leaked(studentId, reply, new Usage(inputTokens, outputTokens, totalCost));
+		}
 
 		// d2. One retry with a reminder if the reply has no valid citation, if the cap allows it. The first call is
 		// logged before the retry, so both calls are in usage_logs and count toward the cap.
@@ -125,6 +136,9 @@ public class TutorService {
 				callCost = pricing.cost(reply.inputTokens(), reply.outputTokens());
 				totalCost = totalCost.add(callCost);
 				check = ReplyValidator.validate(reply.text(), passages.size());
+				if (PromptLeakGuard.leaks(reply.text())) {
+					return leaked(studentId, reply, new Usage(inputTokens, outputTokens, totalCost));
+				}
 			}
 		}
 		// The row for the last call (not yet logged) records the outcome; usage in the response covers all calls.
@@ -137,7 +151,7 @@ public class TutorService {
 			ledger.log(studentId, "tutor.ask.abstained", tokens, cost);
 			return new TutorResponse(Status.ABSTAINED, check.problem().name(), NOT_IN_BASE_MESSAGE, List.of(), usage);
 		}
-		if (AdviceFilter.isAdviceRequest(reply.text())) {
+		if (AdviceFilter.isAdviceOrPrediction(reply.text())) {
 			log.warn("tutor reply for student {} matched an advice rule; withheld", studentId);
 			ledger.log(studentId, "tutor.ask.refused", tokens, cost);
 			return new TutorResponse(Status.REFUSED, "ADVICE_IN_ANSWER", REFUSAL_MESSAGE, List.of(), usage);
@@ -145,6 +159,22 @@ public class TutorService {
 
 		ledger.log(studentId, "tutor.ask.answered", tokens, cost);
 		return new TutorResponse(Status.ANSWERED, null, reply.text().strip(), citations(check.cited(), passages), usage);
+	}
+
+	/** Checked before citation validation: a leaked prompt can contain "[1]" and "NOT_IN_BASE" itself. */
+	private TutorResponse leaked(long studentId, ModelClient.ModelReply reply, Usage usage) {
+		log.warn("tutor reply for student {} repeated part of the system prompt; withheld (PROMPT_LEAK)", studentId);
+		ledger.log(studentId, "tutor.ask.prompt_leak", reply.inputTokens() + reply.outputTokens(),
+				pricing.cost(reply.inputTokens(), reply.outputTokens()));
+		return new TutorResponse(Status.REFUSED, "PROMPT_LEAK", PROMPT_LEAK_MESSAGE, List.of(), usage);
+	}
+
+	static String refusalMessage(AdviceFilter.Reason reason) {
+		return switch (reason) {
+			case PROMPT_ATTACK -> PROMPT_ATTACK_MESSAGE;
+			case PRICE_PREDICTION -> PRICE_PREDICTION_MESSAGE;
+			case INVESTMENT_ADVICE -> REFUSAL_MESSAGE;
+		};
 	}
 
 	private ModelClient.ModelReply call(long studentId, String user, List<String> raw) {

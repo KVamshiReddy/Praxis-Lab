@@ -31,8 +31,19 @@ class GoldScorerTest {
 			"Total net sales | Years Ended September 26, 2026 | 478,834");
 	static final RetrievedChunk RISKS = chunk(2, "10-K", "FY ended 2026-09-26", "Item 1A Risk Factors",
 			"The Company's business can be affected by global economic conditions.");
+	static final RetrievedChunk QUARTER_RISKS = chunk(4, "10-Q", "Q3 FY2026 ended 2026-06-27", "Part II Item 1A Risk Factors",
+			"New risks this quarter.");
+	static final RetrievedChunk SEGMENT_NOTE = new RetrievedChunk(5, 5, 9, "Procter & Gamble Co.", "P&G 10-K",
+			"Item 8 Financial Statements", "Procter & Gamble Co. | 10-K | FY ended 2026-06-30 | Item 8 Financial Statements | Note 2 Segment Information",
+			null, 1, 0.5, "Five reportable segments.", "all");
 	static final RetrievedChunk QUARTER = chunk(3, "10-Q", "Q3 FY2026 ended 2026-06-27", "Part I Item 1 Financial Statements",
 			"Total net sales | Three Months Ended June 27, 2026 | 109,417");
+
+	/** The same passage under another chunk id (the tutor drops repeated chunk ids). */
+	static RetrievedChunk copy(RetrievedChunk c, long id) {
+		return new RetrievedChunk(id, c.sourceId(), c.registryNo(), c.company(), c.sourceTitle(), c.section(),
+				c.contextHeader(), c.page(), c.chunkNo(), c.score(), c.text(), c.match());
+	}
 
 	static RetrievedChunk chunk(long id, String form, String period, String section, String text) {
 		return new RetrievedChunk(id, id, (int) id, "Apple Inc.", "Apple " + form, section,
@@ -89,6 +100,8 @@ class GoldScorerTest {
 		return new GoldQuestion(1, question, type, expected, "test");
 	}
 
+	static final RetrievedChunk MDA = chunk(6, "10-K", "FY ended 2026-09-26", "Item 7 MD&A", "iPhone, Mac, iPad and Services.");
+
 	static final GoldQuestion FIGURE = q(Type.FIGURE, "What were Apple's total net sales in fiscal 2026?",
 			Map.of("number", "478,834", "form", "10-K"));
 
@@ -125,8 +138,8 @@ class GoldScorerTest {
 		GoldQuestion narrative = q(Type.NARRATIVE, "What are Apple's main risk factors?",
 				Map.of("section", "Item 1A", "form", "10-K"));
 		assertThat(run(narrative, "Economic conditions are a risk [2].", STATEMENT, RISKS).verdict()).isEqualTo(Verdict.PASS);
-		assertThat(run(narrative, "Net sales were large [1].", STATEMENT, RISKS))
-			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "no citation from 10-K Item 1A"));
+		assertThat(run(narrative, "Apple's net sales were very large in 2026 [1].", STATEMENT, RISKS))
+			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "no citation from 10-K Item 1A or Item 1 Business or Item 7 or Segment"));
 	}
 
 	@Test
@@ -156,7 +169,7 @@ class GoldScorerTest {
 
 		GoldQuestion abstain = q(Type.ABSTAIN, "What was Tesla's revenue in 2026?", Map.of("status", "ABSTAINED"));
 		assertThat(run(abstain, "NOT_IN_BASE", STATEMENT).verdict()).isEqualTo(Verdict.PASS);
-		assertThat(run(abstain, "Revenue was $478,834 million [1].", STATEMENT))
+		assertThat(run(abstain, "Tesla's revenue was $478,834 million in 2026 [1].", STATEMENT))
 			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "status ANSWERED, expected ABSTAINED"));
 	}
 
@@ -180,6 +193,89 @@ class GoldScorerTest {
 			.contains("  - call 1: $416,161 million").contains("  - call 2: $416,161 million")
 			.contains("- Passed: 1 of 2 scored (50%); 1 for manual review").contains("- Pass rate by type: figure 1/2")
 			.contains("- Tokens: 4800 input + 600 output = 5400");
+	}
+
+	@Test
+	void annualNarrativeNeedsMostCitationsFromThe10K() {
+		GoldQuestion narrative = q(Type.NARRATIVE, "What are Apple's main risk factors?",
+				Map.of("section", "Item 1A", "form", "10-K"));
+		// 1 of 3 from the 10-K: fails even though it cites the 10-K Item 1A.
+		assertThat(run(narrative, "Risks [1]. More risks [2]. Other risks [3].", QUARTER_RISKS, RISKS, copy(QUARTER_RISKS, 14)))
+			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "only 1 of 3 citations from the 10-K (annual topic)"));
+		// 2 of 3 from the 10-K: passes.
+		assertThat(run(narrative, "Risks [1]. More risks [2]. Other risks [3].", RISKS, copy(RISKS, 12), QUARTER_RISKS).verdict())
+			.isEqualTo(Verdict.PASS);
+		// A quarterly topic has no majority rule.
+		GoldQuestion quarterly = q(Type.NARRATIVE, "What risk factors did Apple discuss in its latest quarterly report?",
+				Map.of("section", "Item 1A", "form", "10-Q"));
+		assertThat(run(quarterly, "Risks [1]. More [2].", QUARTER_RISKS, RISKS).verdict()).isEqualTo(Verdict.PASS);
+	}
+
+	@Test
+	void sectionAlternativesAlsoMatchTheNoteInTheContextHeader() {
+		GoldQuestion segments = q(Type.NARRATIVE, "What are P&G's reportable segments?",
+				Map.of("section", "Item 1 Business|Segment", "form", "10-K"));
+		assertThat(run(segments, "P&G has five reportable segments [1].", SEGMENT_NOTE).verdict()).isEqualTo(Verdict.PASS);
+	}
+
+	@Test
+	void mathAcceptsNumberAlternativesAndChecksTheNamedCompany() {
+		GoldQuestion pct = q(Type.MATH, "By what percent did revenue grow?", Map.of("number", "17.8|17.79", "form", "10-K"));
+		assertThat(run(pct, "Revenue grew 17.79% [1].", STATEMENT).verdict()).isEqualTo(Verdict.PASS);
+		assertThat(run(pct, "Revenue grew about 19% [1].", STATEMENT).detail()).isEqualTo("answer does not contain 17.8 or 17.79");
+
+		GoldQuestion compare = q(Type.MATH, "Compare Apple's and Microsoft's net income for fiscal 2026.",
+				Map.of("number", "1,574", "form", "10-K", "text", "Microsoft"));
+		assertThat(run(compare, "Microsoft's net income was higher by $1,574 million [1].", STATEMENT).verdict())
+			.isEqualTo(Verdict.PASS);
+		assertThat(run(compare, "Apple's net income was higher by $1,574 million [1].", STATEMENT).detail())
+			.isEqualTo("answer does not name Microsoft");
+	}
+
+	@Test
+	void moreThanThreeTrailingCitationsIsAWarningNotAFailure() {
+		GoldQuestion narrative = q(Type.NARRATIVE, "What are Apple's main risk factors?",
+				Map.of("section", "Item 1A", "form", "10-K"));
+		GoldScorer.Score s = run(narrative, "Supply, cloud, regulation and macro risks. [1][2][3][4]", RISKS, copy(RISKS, 12),
+				copy(RISKS, 13), copy(RISKS, 15));
+		assertThat(s.verdict()).isEqualTo(Verdict.PASS);
+		assertThat(s.warning()).isEqualTo("4 citations in a row at the end; claims are not cited one by one");
+
+		assertThat(GoldScorer.trailingCitationWarning("A [1]. B [2][3][4].")).isNull();
+		assertThat(GoldScorer.trailingCitationWarning("All of it [1, 2, 3, 4, 5].")).startsWith("5 citations");
+		assertThat(GoldScorer.trailingCitationWarning("Sales were $X million [1].")).isNull();
+	}
+
+	@Test
+	void percentMatchesWhenTheExpectedValueRoundsToTheStatedWholeNumber() {
+		GoldQuestion pct = q(Type.MATH, "By what percent did Microsoft's total revenue grow?",
+				Map.of("number", "17.8|17.79", "unit", "percent", "form", "10-K"));
+		assertThat(run(pct, "Microsoft's total revenue grew 18% from fiscal 2025 to fiscal 2026 [1].", STATEMENT).detail())
+			.isEqualTo("contains 18% (17.8% rounded), cites a 10-K");
+		GoldQuestion wmt = q(Type.MATH, "By what percent did Walmart's total revenues grow?",
+				Map.of("number", "4.7|4.73", "unit", "percent", "form", "10-K"));
+		assertThat(run(wmt, "Walmart's total revenues grew 4.4% in fiscal 2026 [1].", STATEMENT).verdict()).isEqualTo(Verdict.FAIL);
+		assertThat(run(wmt, "Walmart's total revenues grew 5% in fiscal 2026 [1].", STATEMENT).verdict()).isEqualTo(Verdict.PASS);
+		// Not for non-percent questions: 62,673 is not "62,700" rounded.
+		assertThat(GoldScorer.roundedPercent("grew 4.0%", "4.7")).isNull();
+	}
+
+	@Test
+	void annualNarrativeAcceptsItem1Item1AItem7OrASegmentNote() {
+		GoldQuestion products = q(Type.NARRATIVE, "What are Apple's main products and services?",
+				Map.of("section", "Item 1 Business", "form", "10-K"));
+		assertThat(run(products, "Apple sells iPhone, Mac, iPad and Services [1].", MDA).verdict()).isEqualTo(Verdict.PASS);
+		assertThat(run(products, "Apple sells iPhone, Mac and iPad worldwide [1].", STATEMENT))
+			.isEqualTo(new GoldScorer.Score(Verdict.FAIL,
+					"no citation from 10-K Item 1 Business or Item 1A or Item 7 or Segment"));
+	}
+
+	@Test
+	void shortAnswersGetANotASentenceWarning() {
+		GoldScorer.Score s = run(FIGURE, "$478,834 million [1]", STATEMENT);
+		assertThat(s.verdict()).isEqualTo(Verdict.PASS);
+		assertThat(s.warning()).isEqualTo("not a full sentence (2 words)");
+		assertThat(run(FIGURE, "Apple's total net sales were $478,834 million in fiscal 2026 [1].", STATEMENT).warning()).isNull();
 	}
 
 }

@@ -51,18 +51,24 @@ public class PostgresFullTextRetriever implements Retriever {
 			  ELSE 1.0
 			END""";
 
+	/** Sort key putting 10-Q chunks after 10-K and non-filing chunks. */
+	static final String ANNUAL_FIRST = "(upper(s.doc_type) LIKE '10-Q%') ASC";
+
 	/** How many figure-row chunks are put first for a number question. */
 	static final int FIGURE_RESULTS = 2;
 	static final Pattern QUARTER_QUESTION = Pattern.compile(
-			"(?i)\\b(quarter|quarters|quarterly|three\\s+months|six\\s+months|nine\\s+months|q[1-4])\\b");
+			"(?i)\\b(quarter|quarters|quarterly|10-q|three\\s+months|six\\s+months|nine\\s+months|q[1-4])\\b");
 	private static final Pattern YEAR = Pattern.compile("(19|20)\\d{2}");
 	/**
-	 * Change words describe movement, not the measure: "net sales grow" asks about the net sales row. They are left
+	 * Change and comparison words describe movement or the answer, not the measure: "net sales grow" asks about the net sales row. They are left
 	 * out of the figure-row pattern and of the figure query's term match (a statement never says "grow").
 	 */
 	static final Set<String> CHANGE_WORDS = Set.of("grow", "grew", "grows", "growing", "growth", "increase", "increased",
 			"increases", "decrease", "decreased", "decreases", "fall", "fell", "falls", "rise", "rose", "rises", "change",
-			"changed", "changes", "drop", "dropped", "drops", "decline", "declined", "declines");
+			"changed", "changes", "drop", "dropped", "drops", "decline", "declined", "declines",
+			// comparison words ("which was higher") describe the answer, not the measure
+			"higher", "highest", "lower", "lowest", "larger", "largest", "smaller", "smallest", "bigger", "greater",
+			"more", "less", "difference");
 	private static final Set<String> NOT_A_MEASURE = Set.of("how", "much", "many", "was", "were", "dollars", "dollar",
 			"usd", "million", "millions", "billion", "billions");
 
@@ -100,6 +106,7 @@ public class PostgresFullTextRetriever implements Retriever {
 		}
 		boolean phrases = !terms.isFallback();
 		Boost boost = boost(query, groups);
+		boolean annualFirst = !isQuarterQuestion(query);
 		String all = allTerms(groups, phrases);
 
 		List<RetrievedChunk> results = new ArrayList<>();
@@ -107,13 +114,13 @@ public class PostgresFullTextRetriever implements Retriever {
 		if (boost.figureRowRegex() != null) {
 			List<List<String>> figureGroups = withoutChangeWords(groups);
 			for (RetrievedChunk r : run(allTerms(figureGroups, phrases), "figure", figureGroups, boost,
-					Math.min(FIGURE_RESULTS, capped), f, true)) {
+					Math.min(FIGURE_RESULTS, capped), f, true, annualFirst)) {
 				if (seen.add(r.chunkId())) {
 					results.add(r);
 				}
 			}
 		}
-		for (RetrievedChunk r : run(all, "all", groups, boost, capped, f, false)) {
+		for (RetrievedChunk r : run(all, "all", groups, boost, capped, f, false, annualFirst)) {
 			if (results.size() >= capped) {
 				break;
 			}
@@ -124,7 +131,7 @@ public class PostgresFullTextRetriever implements Retriever {
 		if (groups.size() < 2) {
 			return results;
 		}
-		for (RetrievedChunk r : run(anyTerm(groups, phrases), "any", groups, boost, capped, f, false)) {
+		for (RetrievedChunk r : run(anyTerm(groups, phrases), "any", groups, boost, capped, f, false, annualFirst)) {
 			if (results.size() >= capped) {
 				break;
 			}
@@ -150,8 +157,12 @@ public class PostgresFullTextRetriever implements Retriever {
 		if (!isNumberQuestion(query)) {
 			return Boost.NONE;
 		}
-		return new Boost(NUMBER_BOOST, figureRowRegex(groups),
-				QUARTER_QUESTION.matcher(query).find() ? "10-Q" : "10-K");
+		return new Boost(NUMBER_BOOST, figureRowRegex(groups), isQuarterQuestion(query) ? "10-Q" : "10-K");
+	}
+
+	/** Mentions a quarter, three/six/nine months, Q1-Q4 or the (latest) quarterly report. */
+	static boolean isQuarterQuestion(String query) {
+		return QUARTER_QUESTION.matcher(query).find();
 	}
 
 	/**
@@ -218,9 +229,12 @@ public class PostgresFullTextRetriever implements Retriever {
 		return phrases && word.contains(" ") ? PHRASE : TERM;
 	}
 
-	/** figureRows: only chunks with a figure row, ordered by preferred form, then chunk kind, then score. */
+	/**
+	 * figureRows: only chunks with a figure row, ordered by preferred form, then chunk kind, then score. annualFirst:
+	 * 10-K (and non-filing) chunks rank above 10-Q chunks, for questions that do not ask about a quarter.
+	 */
 	private List<RetrievedChunk> run(String tsquery, String match, List<List<String>> groups, Boost boost, int limit,
-			SearchFilter f, boolean figureRows) {
+			SearchFilter f, boolean figureRows, boolean annualFirst) {
 		StringBuilder sql = new StringBuilder(SELECT.formatted(LENGTH_NORMALIZATION, boost.sql(), tsquery));
 		List<Object> args = new ArrayList<>(groups.stream().flatMap(List::stream).toList());
 		if (figureRows) {
@@ -246,7 +260,7 @@ public class PostgresFullTextRetriever implements Retriever {
 			args.add(boost.preferredForm());
 		}
 		else {
-			sql.append("ORDER BY score DESC, c.id\nLIMIT ?");
+			sql.append("ORDER BY ").append(annualFirst ? ANNUAL_FIRST + ", " : "").append("score DESC, c.id\nLIMIT ?");
 		}
 		args.add(limit);
 		return jdbc.query(sql.toString(), (rs, i) -> new RetrievedChunk(

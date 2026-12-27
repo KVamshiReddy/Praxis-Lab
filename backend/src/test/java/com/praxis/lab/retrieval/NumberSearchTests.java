@@ -74,4 +74,27 @@ class NumberSearchTests {
 		assertThat(ok).as("no top-3 chunk with a '%s ... %s' row:%s", measure, amount, report).isTrue();
 	}
 
+	/** Each company in a comparison gets its own figure-first search, so both income statements are in the passages. */
+	@org.junit.jupiter.api.Test
+	void comparisonGetsEachCompanysIncomeStatement() {
+		QuestionSearch.Result result = questionSearch.search(
+				"Compare Apple's and Microsoft's net income for fiscal 2026. Which was higher, and by how much?", List.of(),
+				null, 6);
+		assertThat(result.companies()).containsExactly("Apple", "Microsoft");
+		assertThat(result.groups()).hasSize(2);
+		assertThat(result.groups().get(0).results()).anyMatch(c -> figureRow("net income", "132,175").matcher(c.text()).find());
+		assertThat(result.groups().get(1).results()).anyMatch(c -> figureRow("net income", "133,749").matcher(c.text()).find());
+	}
+
+	/** Annual questions rank 10-K chunks above 10-Q chunks. */
+	@org.junit.jupiter.api.Test
+	void annualQuestionsRank10KAbove10Q() {
+		List<RetrievedChunk> top = questionSearch.search("What are Apple's main risk factors?", List.of(), null, 6).groups()
+			.get(0).results();
+		assertThat(top.get(0).contextHeader()).contains("| 10-K |");
+		int first10Q = java.util.stream.IntStream.range(0, top.size()).filter(i -> top.get(i).contextHeader().contains("| 10-Q |"))
+			.findFirst().orElse(top.size());
+		assertThat(top.subList(first10Q, top.size())).allMatch(c -> !c.contextHeader().contains("| 10-K |"));
+	}
+
 }

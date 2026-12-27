@@ -75,7 +75,7 @@ public class GoldRunner implements ApplicationRunner {
 	static String report(List<Row> rows, LocalDateTime when) {
 		StringBuilder sb = new StringBuilder();
 		sb.append("# Gold question report\n\n").append("Run: ").append(when.withNano(0)).append("\n\n");
-		sb.append("| # | Type | Result | Status | Cost (USD) | Detail |\n|---|---|---|---|---|---|\n");
+		sb.append("| # | Type | Result | Status | Cost (USD) | Detail | Warning |\n|---|---|---|---|---|---|---|\n");
 		int in = 0;
 		int out = 0;
 		BigDecimal cost = BigDecimal.ZERO;
@@ -98,7 +98,8 @@ public class GoldRunner implements ApplicationRunner {
 				.append(row.score().verdict()).append(" | ")
 				.append(r == null ? "ERROR" : r.status() + (r.reason() == null ? "" : " (" + r.reason() + ")")).append(" | ")
 				.append(r == null ? "-" : r.usage().costUsd().toPlainString()).append(" | ")
-				.append(cell(row.score().detail())).append(" |\n");
+				.append(cell(row.score().detail())).append(" | ")
+				.append(row.score().warning() == null ? "" : cell(row.score().warning())).append(" |\n");
 		}
 
 		sb.append("\n## Answers\n");
@@ -130,6 +131,7 @@ public class GoldRunner implements ApplicationRunner {
 		int passed = byType.values().stream().mapToInt(c -> c[0]).sum();
 		int scored = byType.values().stream().mapToInt(c -> c[1]).sum();
 		long manual = rows.stream().filter(r -> r.score().verdict() == Verdict.MANUAL).count();
+		long warnings = rows.stream().filter(r -> r.score().warning() != null).count();
 		sb.append("\n## Summary\n\n");
 		sb.append("- Passed: ").append(passed).append(" of ").append(scored).append(" scored")
 			.append(scored == 0 ? "" : String.format(" (%.0f%%)", 100.0 * passed / scored))
@@ -138,6 +140,7 @@ public class GoldRunner implements ApplicationRunner {
 		byType.forEach((t, c) -> sb.append(" ").append(t.name().toLowerCase()).append(" ").append(c[0]).append("/")
 			.append(c[1]).append(";"));
 		sb.setLength(sb.length() - 1);
+		sb.append("\n- Warnings (not failures): ").append(warnings);
 		sb.append("\n- Tokens: ").append(in).append(" input + ").append(out).append(" output = ").append(in + out)
 			.append("\n- Cost: $").append(cost.toPlainString()).append("\n");
 		return sb.toString();

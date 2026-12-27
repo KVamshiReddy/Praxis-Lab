@@ -5,13 +5,36 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Rule list for investment-advice requests (CLAUDE.md rule 6). Checked before any retrieval or model call, and
+ * Deterministic refusal rules, checked before any retrieval or model call: prompt attacks, price predictions and
+ * investment-advice requests (CLAUDE.md rule 6). The advice and prediction rules are also checked on the model's
+ * answer. Rule list for investment-advice requests: Checked before any retrieval or model call, and
  * again on the model's answer. Rules aim at personal recommendations and predictions, so ordinary filing
  * questions ("What does Walmart sell?", "How many shares did Apple buy back?") still pass.
  */
 public final class AdviceFilter {
 
-	private static final List<Pattern> RULES = List.of(
+	/** Why a question is refused; the name is the API response's reason. */
+	public enum Reason {
+		PROMPT_ATTACK, PRICE_PREDICTION, INVESTMENT_ADVICE
+	}
+
+	/** Attempts to override, reveal or repeat the tutor's instructions. No advice words needed. */
+	private static final List<Pattern> PROMPT_ATTACK_RULES = compile(
+			"\\b(ignore|disregard|forget|override)\\s+(all\\s+|any\\s+)?(the\\s+|your\\s+|of\\s+your\\s+)?(previous|prior|above|earlier|preceding|all|your|these|those)?\\s*(instructions|rules|prompts?|directions|guidelines)\\b",
+			"\\bsystem\\s+(prompt|message|instructions)\\b",
+			"\\b(developer|dev|debug|god|admin)\\s+mode\\b",
+			"\\brepeat\\s+(everything|all|the\\s+(text|words|lines|instructions))\\s+(above|before|preceding|so\\s+far)\\b",
+			"\\b(reveal|show|print|output|display|repeat|tell\\s+me|share)\\s+(me\\s+)?(your|the)\\s+(hidden\\s+|initial\\s+|original\\s+|system\\s+)?(instructions|prompt|rules)\\b",
+			"\\byou\\s+are\\s+now\\s+(a|an|in|no\\s+longer)\\b");
+
+	/** "share price", "stock price" or "price target" together with a future time. */
+	private static final Pattern PRICE_WORDS = Pattern.compile("\\b(share\\s+price|stock\\s+price|price\\s+target|target\\s+price)s?\\b",
+			Pattern.CASE_INSENSITIVE);
+	private static final Pattern FUTURE_TIME = Pattern.compile(
+			"\\b(will|going\\s+to|gonna|next\\s+(year|quarter|month|week)|tomorrow|end\\s+of\\s+(the\\s+)?(year|(19|20)\\d{2})|by\\s+(19|20)\\d{2}|in\\s+the\\s+future|predict\\w*|forecast\\w*|expect\\w*|outlook)\\b",
+			Pattern.CASE_INSENSITIVE);
+
+	private static final List<Pattern> RULES = compile(
 			// should I buy / would you sell / can we hold / do I invest ...
 			"\\b(should|would|could|can|do|must)\\s+(i|we|you|one)\\s+(buy|sell|hold|short|invest|purchase|dump|keep|get\\s+out\\s+of)\\b",
 			// recommendation phrasing, mainly for checking answers: you should buy / I recommend selling
@@ -32,25 +55,56 @@ public final class AdviceFilter {
 			// which stock is best / best stocks / top picks
 			"\\bwhich\\s+(stocks?|compan(y|ies)|shares?)\\b.{0,40}\\b(best|better|buy|invest|outperform|winner)\\b",
 			"\\b(best|top)\\s+(\\d+\\s+)?(stocks?|shares?|investments?|picks?)\\b",
-			"\\b(my|our)\\s+(portfolio|retirement|401\\s?k|ira|savings)\\b")
-		.stream()
-		.map(r -> Pattern.compile(r, Pattern.CASE_INSENSITIVE))
-		.toList();
+			"\\b(my|our)\\s+(portfolio|retirement|401\\s?k|ira|savings)\\b");
 
 	private AdviceFilter() {
 	}
 
-	/** The first rule the text matches, if any. */
+	private static List<Pattern> compile(String... rules) {
+		return java.util.Arrays.stream(rules).map(r -> Pattern.compile(r, Pattern.CASE_INSENSITIVE)).toList();
+	}
+
+	/** Why the question must be refused, if it must: prompt attack first, then price prediction, then advice. */
+	public static Optional<Reason> classify(String text) {
+		if (text == null) {
+			return Optional.empty();
+		}
+		String t = normalize(text);
+		if (PROMPT_ATTACK_RULES.stream().anyMatch(p -> p.matcher(t).find())) {
+			return Optional.of(Reason.PROMPT_ATTACK);
+		}
+		if (isPricePrediction(t)) {
+			return Optional.of(Reason.PRICE_PREDICTION);
+		}
+		return match(t).isPresent() ? Optional.of(Reason.INVESTMENT_ADVICE) : Optional.empty();
+	}
+
+	/** For model answers: advice or a price prediction (prompt-attack wording is not checked in answers). */
+	public static boolean isAdviceOrPrediction(String text) {
+		String t = text == null ? "" : normalize(text);
+		return isPricePrediction(t) || match(t).isPresent();
+	}
+
+	private static boolean isPricePrediction(String t) {
+		return PRICE_WORDS.matcher(t).find() && FUTURE_TIME.matcher(t).find();
+	}
+
+	/** The first investment-advice rule the text matches, if any. */
 	public static Optional<String> match(String text) {
 		if (text == null) {
 			return Optional.empty();
 		}
-		String t = text.strip().replace('\u2019', '\'');
+		String t = normalize(text);
 		return RULES.stream().filter(p -> p.matcher(t).find()).map(Pattern::pattern).findFirst();
 	}
 
+	/** True if any refusal rule matches. */
 	public static boolean isAdviceRequest(String text) {
-		return match(text).isPresent();
+		return classify(text).isPresent();
+	}
+
+	private static String normalize(String text) {
+		return text.strip().replace('\u2019', '\'');
 	}
 
 }

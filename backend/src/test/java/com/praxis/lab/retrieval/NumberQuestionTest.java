@@ -59,4 +59,23 @@ class NumberQuestionTest {
 		assertThat(PostgresFullTextRetriever.withoutChangeWords(List.of(List.of("growth")))).containsExactly(List.of("growth"));
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "net sales third quarter 2026", "three months ended June 27, 2026", "Q3 revenue",
+			"risk factors in the latest quarterly report", "the 10-Q" })
+	void quarterQuestions(String q) {
+		assertThat(PostgresFullTextRetriever.isQuarterQuestion(q)).as(q).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "main risk factors", "net sales fiscal 2026", "total assets at December 31, 2025" })
+	void annualQuestions(String q) {
+		assertThat(PostgresFullTextRetriever.isQuarterQuestion(q)).as(q).isFalse();
+	}
+
+	@Test
+	void comparisonWordsAreLeftOutOfTheFigureQuery() {
+		assertThat(PostgresFullTextRetriever.withoutChangeWords(List.of(List.of("net"), List.of("income"), List.of("2026"),
+				List.of("higher")))).containsExactly(List.of("net"), List.of("income"), List.of("2026"));
+	}
+
 }
