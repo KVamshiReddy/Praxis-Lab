@@ -43,7 +43,8 @@ class NumberSearchTests {
 				Arguments.of("Microsoft revenue 2026", "Microsoft", "revenue", "331,839"),
 				Arguments.of("JPMorgan net income 2025", "JPMorgan Chase", "net income", "57,048"),
 				Arguments.of("Walmart total revenues fiscal 2026", "Walmart", "revenues", "713,163"),
-				Arguments.of("P&G net sales 2026", "Procter & Gamble", "net sales", "87,032"));
+				Arguments.of("P&G net sales 2026", "Procter & Gamble", "net sales", "87,032"),
+				Arguments.of("How much did Apple's net sales grow from 2025 to 2026?", "Apple", "net sales", "416,161"));
 	}
 
 	/** A row "[Total] <measure> | <column> | [$]<amount>"; the amount must be followed by a non-digit or the end. */

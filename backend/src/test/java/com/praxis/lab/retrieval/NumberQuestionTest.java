@@ -47,4 +47,16 @@ class NumberQuestionTest {
 		assertThat(PostgresFullTextRetriever.figureRowRegex(List.of(List.of("2026")))).isNull();
 	}
 
+	@Test
+	void changeWordsAreNotPartOfTheMeasure() {
+		List<List<String>> groups = List.of(List.of("net sales", "total net sales"), List.of("grow", "increase", "increased"),
+				List.of("2025"), List.of("2026"));
+		Pattern p = Pattern.compile(PostgresFullTextRetriever.figureRowRegex(groups).replace("\\m", "\\b").replace("\\M", "\\b"),
+				Pattern.CASE_INSENSITIVE);
+		assertThat(p.matcher("x\nTotal net sales | Years Ended September 27, 2025 | 416,161").find()).isTrue();
+		assertThat(PostgresFullTextRetriever.withoutChangeWords(groups)).containsExactly(
+				List.of("net sales", "total net sales"), List.of("2025"), List.of("2026"));
+		assertThat(PostgresFullTextRetriever.withoutChangeWords(List.of(List.of("growth")))).containsExactly(List.of("growth"));
+	}
+
 }

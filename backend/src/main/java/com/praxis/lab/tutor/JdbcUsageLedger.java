@@ -40,8 +40,13 @@ public class JdbcUsageLedger implements UsageLedger {
 
 	@Override
 	public long demoStudentId() {
-		List<Long> ids = jdbc.queryForList("SELECT id FROM students WHERE seeded AND email = ?", Long.class, DEMO_EMAIL);
-		return ids.stream().findFirst().orElseThrow(() -> new IllegalStateException("seeded demo student is missing"));
+		return seededStudentId(DEMO_EMAIL).orElseThrow(() -> new IllegalStateException("seeded demo student is missing"));
+	}
+
+	@Override
+	public Optional<Long> seededStudentId(String email) {
+		return jdbc.queryForList("SELECT id FROM students WHERE seeded AND email = ?", Long.class, email).stream()
+			.findFirst();
 	}
 
 }

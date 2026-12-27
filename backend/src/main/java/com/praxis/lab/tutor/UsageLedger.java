@@ -17,4 +17,7 @@ public interface UsageLedger {
 	/** The seeded demo student used when a request names no student. */
 	long demoStudentId();
 
+	/** A seeded student by email, e.g. the gold runner's. */
+	Optional<Long> seededStudentId(String email);
+
 }

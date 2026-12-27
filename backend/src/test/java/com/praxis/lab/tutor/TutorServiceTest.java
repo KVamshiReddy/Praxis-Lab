@@ -56,6 +56,11 @@ class TutorServiceTest {
 			return STUDENT;
 		}
 
+		@Override
+		public Optional<Long> seededStudentId(String email) {
+			return Optional.empty();
+		}
+
 	}
 
 	static final class FixedRetriever implements Retriever {

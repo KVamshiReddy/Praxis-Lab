@@ -51,3 +51,7 @@ praxis:
     # Manual check (see TutorCheckRunner): asks one real question through Bedrock as the demo student and exits.
     check: false
     check-question: "What are Apple's main risk factors?"
+  # Gold question runner (see GoldRunner): --praxis.gold=true asks every question in gold-file and writes a report.
+  gold: false
+  gold-file: config/gold-questions.yml
+  gold-reports-dir: reports

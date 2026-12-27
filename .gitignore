@@ -48,3 +48,6 @@ Thumbs.db
 # Logs
 logs/
 *.log
+
+# Gold runner reports
+backend/reports/

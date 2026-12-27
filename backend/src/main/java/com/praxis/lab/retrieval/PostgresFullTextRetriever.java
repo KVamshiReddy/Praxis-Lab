@@ -56,6 +56,13 @@ public class PostgresFullTextRetriever implements Retriever {
 	static final Pattern QUARTER_QUESTION = Pattern.compile(
 			"(?i)\\b(quarter|quarters|quarterly|three\\s+months|six\\s+months|nine\\s+months|q[1-4])\\b");
 	private static final Pattern YEAR = Pattern.compile("(19|20)\\d{2}");
+	/**
+	 * Change words describe movement, not the measure: "net sales grow" asks about the net sales row. They are left
+	 * out of the figure-row pattern and of the figure query's term match (a statement never says "grow").
+	 */
+	static final Set<String> CHANGE_WORDS = Set.of("grow", "grew", "grows", "growing", "growth", "increase", "increased",
+			"increases", "decrease", "decreased", "decreases", "fall", "fell", "falls", "rise", "rose", "rises", "change",
+			"changed", "changes", "drop", "dropped", "drops", "decline", "declined", "declines");
 	private static final Set<String> NOT_A_MEASURE = Set.of("how", "much", "many", "was", "were", "dollars", "dollar",
 			"usd", "million", "millions", "billion", "billions");
 
@@ -98,7 +105,9 @@ public class PostgresFullTextRetriever implements Retriever {
 		List<RetrievedChunk> results = new ArrayList<>();
 		Set<Long> seen = new HashSet<>();
 		if (boost.figureRowRegex() != null) {
-			for (RetrievedChunk r : run(all, "figure", groups, boost, Math.min(FIGURE_RESULTS, capped), f, true)) {
+			List<List<String>> figureGroups = withoutChangeWords(groups);
+			for (RetrievedChunk r : run(allTerms(figureGroups, phrases), "figure", figureGroups, boost,
+					Math.min(FIGURE_RESULTS, capped), f, true)) {
 				if (seen.add(r.chunkId())) {
 					results.add(r);
 				}
@@ -157,7 +166,7 @@ public class PostgresFullTextRetriever implements Retriever {
 			if (YEAR.matcher(head).matches()) {
 				year = year == null ? head : year;
 			}
-			else if (!NOT_A_MEASURE.contains(head.toLowerCase(java.util.Locale.ROOT))
+			else if (!NOT_A_MEASURE.contains(head.toLowerCase(java.util.Locale.ROOT)) && !isChangeWord(head)
 					&& head.chars().noneMatch(Character::isDigit)) {
 				measure.add("(" + g.stream().map(PostgresFullTextRetriever::wordsRegex).collect(Collectors.joining("|"))
 						+ ")");
@@ -169,6 +178,15 @@ public class PostgresFullTextRetriever implements Retriever {
 		String column = year == null ? "[^\\n|]*" : "[^\\n|]*\\m" + year + "\\M[^\\n|]*";
 		return "(^|\\n)\\s*(total\\s+)?" + String.join("\\s+", measure) + "\\s*\\|" + column
 				+ "\\|\\s*\\$?\\s*\\(?[0-9]";
+	}
+
+	static List<List<String>> withoutChangeWords(List<List<String>> groups) {
+		List<List<String>> kept = groups.stream().filter(g -> !isChangeWord(g.get(0))).toList();
+		return kept.isEmpty() ? groups : kept;
+	}
+
+	private static boolean isChangeWord(String word) {
+		return CHANGE_WORDS.contains(word.toLowerCase(java.util.Locale.ROOT));
 	}
 
 	/** "net sales" -> "net\\s+sales?": letters only, words joined by whitespace, a trailing s optional. */

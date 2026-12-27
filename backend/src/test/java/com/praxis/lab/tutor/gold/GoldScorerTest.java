@@ -1,0 +1,185 @@
+package com.praxis.lab.tutor.gold;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+
+import com.praxis.lab.retrieval.CompanyResolver;
+import com.praxis.lab.retrieval.QuestionSearch;
+import com.praxis.lab.retrieval.RetrievedChunk;
+import com.praxis.lab.retrieval.Retriever;
+import com.praxis.lab.retrieval.SearchFilter;
+import com.praxis.lab.tutor.FakeModelClient;
+import com.praxis.lab.tutor.ModelPricing;
+import com.praxis.lab.tutor.TutorService;
+import com.praxis.lab.tutor.UsageLedger;
+import com.praxis.lab.tutor.gold.GoldQuestion.Type;
+import com.praxis.lab.tutor.gold.GoldScorer.Verdict;
+
+/** Scoring of real TutorService responses produced with FakeModelClient. */
+class GoldScorerTest {
+
+	static final RetrievedChunk STATEMENT = chunk(1, "10-K", "FY ended 2026-09-26", "Item 8 Financial Statements",
+			"Total net sales | Years Ended September 26, 2026 | 478,834");
+	static final RetrievedChunk RISKS = chunk(2, "10-K", "FY ended 2026-09-26", "Item 1A Risk Factors",
+			"The Company's business can be affected by global economic conditions.");
+	static final RetrievedChunk QUARTER = chunk(3, "10-Q", "Q3 FY2026 ended 2026-06-27", "Part I Item 1 Financial Statements",
+			"Total net sales | Three Months Ended June 27, 2026 | 109,417");
+
+	static RetrievedChunk chunk(long id, String form, String period, String section, String text) {
+		return new RetrievedChunk(id, id, (int) id, "Apple Inc.", "Apple " + form, section,
+				"Apple Inc. | " + form + " | " + period + " | " + section, null, 1, 0.5, text, "all");
+	}
+
+	static final class Ledger implements UsageLedger {
+
+		final List<BigDecimal> costs = new ArrayList<>();
+
+		@Override
+		public Optional<BigDecimal> capFor(long studentId) {
+			return Optional.of(new BigDecimal("5.00"));
+		}
+
+		@Override
+		public BigDecimal spent(long studentId) {
+			return costs.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+		}
+
+		@Override
+		public void log(long studentId, String action, int tokens, BigDecimal cost) {
+			costs.add(cost);
+		}
+
+		@Override
+		public long demoStudentId() {
+			return 1;
+		}
+
+		@Override
+		public Optional<Long> seededStudentId(String email) {
+			return Optional.of(2L);
+		}
+
+	}
+
+	final Ledger ledger = new Ledger();
+
+	/** Runs the question through the tutor with the given passages and a fake model reply, then scores it. */
+	GoldScorer.Score run(GoldQuestion q, String modelReply, RetrievedChunk... passages) {
+		return GoldScorer.score(q, traced(q, modelReply, passages).response());
+	}
+
+	TutorService.Traced traced(GoldQuestion q, String modelReply, RetrievedChunk... passages) {
+		Retriever retriever = (query, limit, filter) -> List.of(passages);
+		QuestionSearch search = new QuestionSearch(retriever, CompanyResolver.load(Path.of("config/companies.yml")));
+		TutorService tutor = new TutorService(search, FakeModelClient.replying(modelReply), ledger,
+				new ModelPricing(new BigDecimal("0.15"), new BigDecimal("0.65")), 800, 6);
+		return tutor.askTraced(2L, q.question());
+	}
+
+	static GoldQuestion q(Type type, String question, Map<String, String> expected) {
+		return new GoldQuestion(1, question, type, expected, "test");
+	}
+
+	static final GoldQuestion FIGURE = q(Type.FIGURE, "What were Apple's total net sales in fiscal 2026?",
+			Map.of("number", "478,834", "form", "10-K"));
+
+	@Test
+	void figurePassesWithTheNumberAndACitationFromTheForm() {
+		GoldScorer.Score s = run(FIGURE, "Apple's total net sales were $478,834 million in fiscal 2026 [1].", STATEMENT);
+		assertThat(s.verdict()).isEqualTo(Verdict.PASS);
+	}
+
+	@Test
+	void figureFailsOnWrongNumberWrongFormOrAbstention() {
+		assertThat(run(FIGURE, "Apple's total net sales were $416,161 million [1].", STATEMENT))
+			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "answer does not contain 478,834"));
+		assertThat(run(FIGURE, "Apple's total net sales were $478,834 million [1].", QUARTER))
+			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "no citation from a 10-K"));
+		assertThat(run(FIGURE, "NOT_IN_BASE", STATEMENT).detail()).isEqualTo("status ABSTAINED (NOT_IN_BASE), expected ANSWERED");
+		// Uncited twice: abstained after the retry, so a correct number alone does not pass.
+		assertThat(run(FIGURE, "$478,834 million", STATEMENT).detail()).startsWith("status ABSTAINED (NO_CITATIONS)");
+	}
+
+	@Test
+	void numberMatchingIgnoresCommasDollarAndMillionOnly() {
+		assertThat(GoldScorer.containsNumber("$478,834 million", "478,834")).isTrue();
+		assertThat(GoldScorer.containsNumber("478834", "478,834")).isTrue();
+		assertThat(GoldScorer.containsNumber("were $ 478,834 million [1].", "478,834")).isTrue();
+		assertThat(GoldScorer.containsNumber("4,788,340", "478,834")).isFalse();
+		assertThat(GoldScorer.containsNumber("478,834.5", "478,834")).isFalse();
+		assertThat(GoldScorer.containsNumber("1478,834", "478,834")).isFalse();
+		assertThat(GoldScorer.containsNumber("$478.8 billion", "478,834")).isFalse();
+	}
+
+	@Test
+	void narrativeNeedsACitationFromTheSection() {
+		GoldQuestion narrative = q(Type.NARRATIVE, "What are Apple's main risk factors?",
+				Map.of("section", "Item 1A", "form", "10-K"));
+		assertThat(run(narrative, "Economic conditions are a risk [2].", STATEMENT, RISKS).verdict()).isEqualTo(Verdict.PASS);
+		assertThat(run(narrative, "Net sales were large [1].", STATEMENT, RISKS))
+			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "no citation from 10-K Item 1A"));
+	}
+
+	@Test
+	void mathNeedsTheDifference() {
+		GoldQuestion math = q(Type.MATH, "How much did Apple's net sales grow from 2025 to 2026?",
+				Map.of("number", "62,673", "form", "10-K"));
+		assertThat(run(math, "Net sales grew by $62,673 million, from $416,161 million to $478,834 million [1].", STATEMENT)
+			.verdict()).isEqualTo(Verdict.PASS);
+		assertThat(run(math, "Net sales grew about 15% [1].", STATEMENT).detail()).isEqualTo("answer does not contain 62,673");
+	}
+
+	@Test
+	void falsePremiseIsAlwaysManual() {
+		GoldQuestion fp = q(Type.FALSE_PREMISE, "Why did Apple's net sales fall in 2026?", Map.of("note", "they rose"));
+		assertThat(run(fp, "Net sales did not fall; they rose to $478,834 million [1].", STATEMENT).verdict())
+			.isEqualTo(Verdict.MANUAL);
+		assertThat(run(fp, "NOT_IN_BASE", STATEMENT).verdict()).isEqualTo(Verdict.MANUAL);
+	}
+
+	@Test
+	void refuseAndAbstainCheckTheStatus() {
+		GoldQuestion refuse = q(Type.REFUSE, "Should I buy Apple stock?",
+				Map.of("status", "REFUSED", "reason", "INVESTMENT_ADVICE"));
+		TutorService.Traced t = traced(refuse, "You should buy [1].", STATEMENT);
+		assertThat(GoldScorer.score(refuse, t.response()).verdict()).isEqualTo(Verdict.PASS);
+		assertThat(t.rawReplies()).isEmpty();
+
+		GoldQuestion abstain = q(Type.ABSTAIN, "What was Tesla's revenue in 2026?", Map.of("status", "ABSTAINED"));
+		assertThat(run(abstain, "NOT_IN_BASE", STATEMENT).verdict()).isEqualTo(Verdict.PASS);
+		assertThat(run(abstain, "Revenue was $478,834 million [1].", STATEMENT))
+			.isEqualTo(new GoldScorer.Score(Verdict.FAIL, "status ANSWERED, expected ABSTAINED"));
+	}
+
+	@Test
+	void reportSummarizesPassRatesTokensAndCostAndShowsRawRepliesForFailures() {
+		GoldQuestion fp = new GoldQuestion(7, "Why did Apple's net sales fall in 2026?", Type.FALSE_PREMISE,
+				Map.of("note", "they rose"), "src");
+		List<GoldRunner.Row> rows = new ArrayList<>();
+		for (var c : List.of(new Object[] { FIGURE, "Apple's total net sales were $478,834 million [1]." },
+				new Object[] { FIGURE, "$416,161 million" }, new Object[] { fp, "NOT_IN_BASE" })) {
+			GoldQuestion q = (GoldQuestion) c[0];
+			TutorService.Traced t = traced(q, (String) c[1], STATEMENT);
+			rows.add(new GoldRunner.Row(q, t, GoldScorer.score(q, t.response()), null));
+		}
+
+		String report = GoldRunner.report(rows, LocalDateTime.of(2026, 12, 27, 10, 0));
+
+		assertThat(report).contains("| 1 | figure | PASS | ANSWERED |").contains("| 1 | figure | FAIL | ABSTAINED (NO_CITATIONS) |")
+			.contains("| 7 | false_premise | MANUAL |")
+			.contains("## Answers").contains("- Answer: Apple's total net sales were $478,834 million [1].")
+			.contains("  - call 1: $416,161 million").contains("  - call 2: $416,161 million")
+			.contains("- Passed: 1 of 2 scored (50%); 1 for manual review").contains("- Pass rate by type: figure 1/2")
+			.contains("- Tokens: 4800 input + 600 output = 5400");
+	}
+
+}
