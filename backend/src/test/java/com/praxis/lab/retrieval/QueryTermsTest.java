@@ -9,7 +9,7 @@ class QueryTermsTest {
 	@Test
 	void dropsQuestionAndStopWords() {
 		assertThat(QueryTerms.of("What are the main risk factors?").text()).isEqualTo("risk factors");
-		assertThat(QueryTerms.of("How much did net sales grow this quarter?").text()).isEqualTo("net sales grow quarter");
+		assertThat(QueryTerms.of("How much did net sales grow this quarter?").text()).isEqualTo("net sales grow");
 		assertThat(QueryTerms.of("What does the company say about competition?").text()).isEqualTo("company competition");
 	}
 
@@ -19,6 +19,12 @@ class QueryTermsTest {
 		assertThat(QueryTerms.of("Is operating margin above 30%?").terms())
 			.containsExactly("operating", "margin", "above", "30%");
 		assertThat(QueryTerms.of("the company's long-term debt").terms()).containsExactly("company", "long-term", "debt");
+	}
+
+	@Test
+	void periodWordsAreStopWords() {
+		assertThat(QueryTerms.of("Apple net sales fiscal 2026").terms()).containsExactly("Apple", "net", "sales", "2026");
+		assertThat(QueryTerms.of("annual revenue this quarter, last year").terms()).containsExactly("revenue", "last");
 	}
 
 	@Test

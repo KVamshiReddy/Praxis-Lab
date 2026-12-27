@@ -1,0 +1,76 @@
+package com.praxis.lab.retrieval;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * Number questions against the ingested data (skipped if there are no chunks): a top-3 chunk must hold the
+ * company's headline total for that year, in a row of the asked measure, e.g.
+ * "Total net sales | Years Ended September 26, 2026 | 478,834" or "Revenue | 2026 | $331,839". The amounts are the
+ * totals in each 10-K's income statement.
+ */
+@SpringBootTest
+class NumberSearchTests {
+
+	@Autowired
+	QuestionSearch questionSearch;
+
+	@Autowired
+	JdbcTemplate jdbc;
+
+	@BeforeEach
+	void requireIngestedData() {
+		Integer chunks = jdbc.queryForObject("SELECT count(*) FROM chunks", Integer.class);
+		assumeTrue(chunks != null && chunks > 0, "no ingested chunks; run with --praxis.ingest=true first");
+	}
+
+	static Stream<Arguments> questions() {
+		return Stream.of(
+				Arguments.of("Apple net sales 2026", "Apple", "net sales", "478,834"),
+				Arguments.of("Apple net sales fiscal 2026", "Apple", "net sales", "478,834"),
+				Arguments.of("Microsoft revenue 2026", "Microsoft", "revenue", "331,839"),
+				Arguments.of("JPMorgan net income 2025", "JPMorgan Chase", "net income", "57,048"),
+				Arguments.of("Walmart total revenues fiscal 2026", "Walmart", "revenues", "713,163"),
+				Arguments.of("P&G net sales 2026", "Procter & Gamble", "net sales", "87,032"));
+	}
+
+	/** A row "[Total] <measure> | <column> | [$]<amount>"; the amount must be followed by a non-digit or the end. */
+	static Pattern figureRow(String measure, String amount) {
+		return Pattern.compile("(?im)^\\s*(total\\s+)?" + Pattern.quote(measure) + "\\s*\\|[^|\\n]{0,80}\\|\\s*\\$?\\s?"
+				+ Pattern.quote(amount) + "(?![0-9])");
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("questions")
+	void headlineFigureIsInTop3(String question, String company, String measure, String amount) {
+		QuestionSearch.Result result = questionSearch.search(question, List.of(), null, 6);
+		List<RetrievedChunk> top3 = result.groups().stream().flatMap(g -> g.results().stream()).limit(3).toList();
+		Pattern row = figureRow(measure, amount);
+		boolean ok = top3.stream().anyMatch(c -> row.matcher(c.text()).find());
+
+		StringBuilder report = new StringBuilder(String.format("%nQ: %s  (looking for \"[Total] %s | ... | %s\") -> %s%n",
+				question, measure, amount, ok ? "PASS" : "FAIL"));
+		for (int i = 0; i < top3.size(); i++) {
+			RetrievedChunk c = top3.get(i);
+			report.append(String.format("   %d. %.4f [%s]%s %s%n", i + 1, c.score(), c.match(),
+					row.matcher(c.text()).find() ? " *figure*" : "", c.contextHeader()));
+		}
+		System.out.print(report);
+
+		assertThat(result.companies()).containsExactly(company);
+		assertThat(ok).as("no top-3 chunk with a '%s ... %s' row:%s", measure, amount, report).isTrue();
+	}
+
+}

@@ -36,3 +36,18 @@ praxis:
   search:
     # Finance wording synonyms applied to search terms. Relative to the backend/ working directory.
     synonyms-file: config/synonyms.yml
+  tutor:
+    # From the environment or the root .env. Credentials come from the named AWS profile (or the default chain if empty).
+    region: ${BEDROCK_REGION:}
+    model-id: ${BEDROCK_TUTOR_MODEL_ID:}
+    aws-profile: ${AWS_PROFILE:}
+    max-tokens: 800
+    max-passages: 6
+    # USD per million tokens for BEDROCK_TUTOR_MODEL_ID. Set these to the model's current Bedrock prices;
+    # cost = inputTokens * input / 1e6 + outputTokens * output / 1e6, using the usage Bedrock returns.
+    pricing:
+      input-usd-per-million-tokens: 0.15
+      output-usd-per-million-tokens: 0.65
+    # Manual check (see TutorCheckRunner): asks one real question through Bedrock as the demo student and exits.
+    check: false
+    check-question: "What are Apple's main risk factors?"

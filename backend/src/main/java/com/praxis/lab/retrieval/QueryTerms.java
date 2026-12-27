@@ -27,26 +27,38 @@ public record QueryTerms(List<String> terms, String text) {
 			// conversational filler
 			"say", "says", "said", "tell", "please", "explain", "describe", "show", "give", "list", "main", "key",
 			"major", "biggest", "largest", "top", "primary", "important", "overall", "general", "kind", "kinds",
-			"type", "types", "thing", "things", "lot", "really", "know", "think", "like");
+			"type", "types", "thing", "things", "lot", "really", "know", "think", "like",
+			// period words: filings label periods by date ("2026", "Three Months Ended ..."), rarely with these
+			"fiscal", "year", "years", "annual", "quarter", "quarters");
 
 	private static final Pattern EDGE_PUNCT = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}%]+$");
 	private static final Pattern POSSESSIVE = Pattern.compile("(?i)['’]s$");
 
 	/**
-	 * One group per term: the term plus its synonyms. If no terms are left, one group holding the original text.
+	 * One group per term: the term plus its synonyms. Two adjacent terms that form a synonym key ("net sales")
+	 * become one phrase group. If no terms are left, one group holding the original text.
 	 */
 	public List<List<String>> groups(Synonyms synonyms) {
 		if (terms.isEmpty()) {
 			return text.isBlank() ? List.of() : List.of(List.of(text));
 		}
 		List<List<String>> out = new ArrayList<>();
-		for (String t : terms) {
+		for (int i = 0; i < terms.size(); i++) {
+			String t = terms.get(i);
+			if (i + 1 < terms.size() && synonyms.has(t + " " + terms.get(i + 1))) {
+				t = t + " " + terms.get(++i);
+			}
 			List<String> g = new ArrayList<>();
 			g.add(t);
 			g.addAll(synonyms.of(t));
 			out.add(List.copyOf(g));
 		}
 		return out;
+	}
+
+	/** True if no terms were left and the search falls back to the original text. */
+	public boolean isFallback() {
+		return terms.isEmpty();
 	}
 
 	public static QueryTerms of(String question) {

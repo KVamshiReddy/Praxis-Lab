@@ -1,0 +1,214 @@
+package com.praxis.lab.tutor;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.praxis.lab.retrieval.QuestionSearch;
+import com.praxis.lab.retrieval.RetrievedChunk;
+import com.praxis.lab.tutor.TutorResponse.Citation;
+import com.praxis.lab.tutor.TutorResponse.Status;
+import com.praxis.lab.tutor.TutorResponse.Usage;
+
+/**
+ * Cite-or-abstain tutor: refuse advice, retrieve, check the cap, ask the model, validate citations, log usage.
+ * Every request writes a usage_logs row, including refusals and abstentions (zero tokens and cost when no model
+ * call was made); a reply without a valid citation gets one retry with a reminder, and each model call has its own
+ * row. An answer is returned only after it passes {@link ReplyValidator}.
+ */
+public class TutorService {
+
+	public static final String REFUSAL_MESSAGE = "I can't give investment advice or predict prices. I can only explain "
+			+ "what the approved filings and guides say, for example a company's risk factors, segments or results.";
+	public static final String NOT_IN_BASE_MESSAGE = "Not in the approved base: the approved sources don't answer this question.";
+
+	/** Characters per token used only to estimate a call's worst-case cost for the cap check (conservative). */
+	private static final int CHARS_PER_TOKEN_ESTIMATE = 3;
+	private static final int SNIPPET_CHARS = 240;
+
+	private static final Logger log = LoggerFactory.getLogger(TutorService.class);
+
+	public static class UnknownStudentException extends RuntimeException {
+
+		public UnknownStudentException(long id) {
+			super("unknown student " + id);
+		}
+
+	}
+
+	public static class ModelUnavailableException extends RuntimeException {
+
+		public ModelUnavailableException(String message, Throwable cause) {
+			super(message, cause);
+		}
+
+	}
+
+	private final QuestionSearch search;
+	private final ModelClient model;
+	private final UsageLedger ledger;
+	private final ModelPricing pricing;
+	private final int maxTokens;
+	private final int maxPassages;
+
+	public TutorService(QuestionSearch search, ModelClient model, UsageLedger ledger, ModelPricing pricing,
+			int maxTokens, int maxPassages) {
+		this.search = search;
+		this.model = model;
+		this.ledger = ledger;
+		this.pricing = pricing;
+		this.maxTokens = maxTokens;
+		this.maxPassages = maxPassages;
+	}
+
+	/** A response plus the raw model replies behind it, for the manual check only; never sent to API clients. */
+	public record Traced(TutorResponse response, List<String> rawReplies) {
+	}
+
+	public TutorResponse ask(Long requestedStudentId, String question) {
+		return askTraced(requestedStudentId, question).response();
+	}
+
+	public Traced askTraced(Long requestedStudentId, String question) {
+		List<String> raw = new ArrayList<>();
+		return new Traced(answer(requestedStudentId, question, raw), List.copyOf(raw));
+	}
+
+	private TutorResponse answer(Long requestedStudentId, String question, List<String> raw) {
+		long studentId = requestedStudentId != null ? requestedStudentId : ledger.demoStudentId();
+		BigDecimal cap = ledger.capFor(studentId).orElseThrow(() -> new UnknownStudentException(studentId));
+
+		// a. Investment advice: refuse before anything else. No model call.
+		if (AdviceFilter.isAdviceRequest(question)) {
+			return noCall(studentId, "refused", Status.REFUSED, "INVESTMENT_ADVICE", REFUSAL_MESSAGE);
+		}
+
+		// b. Retrieve. Nothing found: abstain without a model call.
+		List<RetrievedChunk> passages = retrieve(question);
+		if (passages.isEmpty()) {
+			return noCall(studentId, "abstained", Status.ABSTAINED, "NOTHING_RETRIEVED", NOT_IN_BASE_MESSAGE);
+		}
+
+		// c. Cost cap: refuse if spent + this call's worst case would exceed it.
+		String user = TutorPrompt.user(question, passages);
+		BigDecimal spent = ledger.spent(studentId);
+		if (spent.add(worstCase(user)).compareTo(cap) > 0) {
+			return noCall(studentId, "cap_reached", Status.REFUSED, "COST_CAP_REACHED",
+					"You have reached your usage limit ($" + spent.stripTrailingZeros().toPlainString() + " used of $"
+							+ cap.stripTrailingZeros().toPlainString()
+							+ "). Ask your instructor to raise it. No question was sent to the model.");
+		}
+
+		// d. Model call.
+		ModelClient.ModelReply reply = call(studentId, user, raw);
+		int inputTokens = reply.inputTokens();
+		int outputTokens = reply.outputTokens();
+		BigDecimal callCost = pricing.cost(reply.inputTokens(), reply.outputTokens());
+		BigDecimal totalCost = callCost;
+		ReplyValidator.Result check = ReplyValidator.validate(reply.text(), passages.size());
+
+		// d2. One retry with a reminder if the reply has no valid citation, if the cap allows it. The first call is
+		// logged before the retry, so both calls are in usage_logs and count toward the cap.
+		if (isUncited(check)) {
+			String retryUser = user + TutorPrompt.CITATION_REMINDER;
+			if (ledger.spent(studentId).add(callCost).add(worstCase(retryUser)).compareTo(cap) <= 0) {
+				ledger.log(studentId, "tutor.ask.uncited_retry", reply.inputTokens() + reply.outputTokens(), callCost);
+				reply = call(studentId, retryUser, raw);
+				inputTokens += reply.inputTokens();
+				outputTokens += reply.outputTokens();
+				callCost = pricing.cost(reply.inputTokens(), reply.outputTokens());
+				totalCost = totalCost.add(callCost);
+				check = ReplyValidator.validate(reply.text(), passages.size());
+			}
+		}
+		// The row for the last call (not yet logged) records the outcome; usage in the response covers all calls.
+		int tokens = reply.inputTokens() + reply.outputTokens();
+		BigDecimal cost = callCost;
+		Usage usage = new Usage(inputTokens, outputTokens, totalCost);
+
+		// e. Validate. Anything that fails is never returned.
+		if (!check.valid()) {
+			ledger.log(studentId, "tutor.ask.abstained", tokens, cost);
+			return new TutorResponse(Status.ABSTAINED, check.problem().name(), NOT_IN_BASE_MESSAGE, List.of(), usage);
+		}
+		if (AdviceFilter.isAdviceRequest(reply.text())) {
+			log.warn("tutor reply for student {} matched an advice rule; withheld", studentId);
+			ledger.log(studentId, "tutor.ask.refused", tokens, cost);
+			return new TutorResponse(Status.REFUSED, "ADVICE_IN_ANSWER", REFUSAL_MESSAGE, List.of(), usage);
+		}
+
+		ledger.log(studentId, "tutor.ask.answered", tokens, cost);
+		return new TutorResponse(Status.ANSWERED, null, reply.text().strip(), citations(check.cited(), passages), usage);
+	}
+
+	private ModelClient.ModelReply call(long studentId, String user, List<String> raw) {
+		ModelClient.ModelReply reply;
+		try {
+			reply = model.ask(TutorPrompt.SYSTEM, user, maxTokens);
+		}
+		catch (RuntimeException e) {
+			ledger.log(studentId, "tutor.ask.error", 0, BigDecimal.ZERO);
+			throw new ModelUnavailableException("model call failed: " + e.getMessage(), e);
+		}
+		raw.add(reply.text());
+		return reply;
+	}
+
+	/** Worst-case cost of one call: estimated input tokens plus the full output limit. */
+	private BigDecimal worstCase(String user) {
+		int estimatedInput = (TutorPrompt.SYSTEM.length() + user.length()) / CHARS_PER_TOKEN_ESTIMATE + 1;
+		return pricing.cost(estimatedInput, maxTokens);
+	}
+
+	private static boolean isUncited(ReplyValidator.Result check) {
+		return check.problem() == ReplyValidator.Problem.NO_CITATIONS
+				|| check.problem() == ReplyValidator.Problem.UNKNOWN_CITATION;
+	}
+
+	private TutorResponse noCall(long studentId, String outcome, Status status, String reason, String message) {
+		ledger.log(studentId, "tutor.ask." + outcome, 0, BigDecimal.ZERO);
+		return new TutorResponse(status, reason, message, List.of(), Usage.NONE);
+	}
+
+	/** Up to maxPassages chunks; with several companies, results are interleaved so each side is represented. */
+	private List<RetrievedChunk> retrieve(String question) {
+		QuestionSearch.Result result = search.search(question, List.of(), null, maxPassages);
+		Map<Long, RetrievedChunk> unique = new LinkedHashMap<>();
+		List<List<RetrievedChunk>> groups = result.groups().stream().map(QuestionSearch.Group::results).toList();
+		for (int i = 0; unique.size() < maxPassages; i++) {
+			boolean any = false;
+			for (List<RetrievedChunk> g : groups) {
+				if (i < g.size()) {
+					any = true;
+					unique.putIfAbsent(g.get(i).chunkId(), g.get(i));
+					if (unique.size() == maxPassages) {
+						break;
+					}
+				}
+			}
+			if (!any) {
+				break;
+			}
+		}
+		return new ArrayList<>(unique.values());
+	}
+
+	private static List<Citation> citations(Set<Integer> cited, List<RetrievedChunk> passages) {
+		return cited.stream().map(n -> {
+			RetrievedChunk c = passages.get(n - 1);
+			return new Citation(n, c.registryNo(), c.sourceTitle(), c.section(), c.contextHeader(), snippet(c.text()));
+		}).toList();
+	}
+
+	static String snippet(String text) {
+		String t = text == null ? "" : text.replaceAll("\\s+", " ").strip();
+		return t.length() <= SNIPPET_CHARS ? t : t.substring(0, SNIPPET_CHARS).strip() + "…";
+	}
+
+}

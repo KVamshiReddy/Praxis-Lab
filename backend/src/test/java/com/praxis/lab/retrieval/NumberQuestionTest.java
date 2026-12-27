@@ -1,0 +1,50 @@
+package com.praxis.lab.retrieval;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class NumberQuestionTest {
+
+	@ParameterizedTest
+	@ValueSource(strings = { "net sales fiscal 2026", "How much did net sales grow?", "total revenues",
+			"What was net income?", "revenue in billions", "net income in dollars", "cash of $5 million" })
+	void boosted(String q) {
+		assertThat(PostgresFullTextRetriever.isNumberQuestion(q)).as(q).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "risk factors", "How does P&G manage foreign currency risk?", "competition",
+			"What are the credit risks?", "10-K" })
+	void notBoosted(String q) {
+		assertThat(PostgresFullTextRetriever.isNumberQuestion(q)).as(q).isFalse();
+	}
+
+	@Test
+	void figureRowRegexMatchesTheMeasureAndYearRow() {
+		String re = PostgresFullTextRetriever.figureRowRegex(
+				List.of(List.of("net sales", "total net sales"), List.of("2026")));
+		// Java regex is close enough to Postgres ARE for these patterns, apart from \m \M word boundaries.
+		Pattern p = Pattern.compile(re.replace("\\m", "\\b").replace("\\M", "\\b"), Pattern.CASE_INSENSITIVE);
+		assertThat(p.matcher("Table: X\nTotal net sales | Years Ended September 26, 2026 | 478,834").find()).isTrue();
+		assertThat(p.matcher("x\nNET SALES | 2026 | $87,032").find()).isTrue();
+		assertThat(p.matcher("x\nTotal net sales | Years Ended September 27, 2025 | 416,161").find()).isFalse();
+		assertThat(p.matcher("Net sales increased 15% in 2026 to 478,834").find()).isFalse();
+	}
+
+	@Test
+	void figureRowRegexUsesSynonymsAndSkipsNumberWords() {
+		String re = PostgresFullTextRetriever.figureRowRegex(List.of(List.of("how"), List.of("much"),
+				List.of("revenues", "net sales")));
+		Pattern p = Pattern.compile(re, Pattern.CASE_INSENSITIVE);
+		assertThat(p.matcher("x\nTotal revenue | 2026 | 331,839").find()).isTrue();
+		assertThat(p.matcher("x\nNet sales | 2026 | $706,413").find()).isTrue();
+		assertThat(PostgresFullTextRetriever.figureRowRegex(List.of(List.of("2026")))).isNull();
+	}
+
+}

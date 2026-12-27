@@ -16,7 +16,10 @@ import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 
-/** Search synonyms from config/synonyms.yml: a question word also matches the listed alternatives. */
+/**
+ * Search synonyms from config/synonyms.yml: a question word, or a two-word phrase such as "net sales", also matches
+ * the listed alternatives. Alternatives with several words are matched as phrases.
+ */
 public final class Synonyms {
 
 	public static final Synonyms NONE = new Synonyms(Map.of());
@@ -54,6 +57,11 @@ public final class Synonyms {
 			}
 		}
 		return new Synonyms(m);
+	}
+
+	/** True if the word or phrase has an entry. */
+	public boolean has(String wordOrPhrase) {
+		return map.containsKey(wordOrPhrase.toLowerCase(Locale.ROOT));
 	}
 
 	/** Alternatives for a word (not including the word itself); empty if none. */

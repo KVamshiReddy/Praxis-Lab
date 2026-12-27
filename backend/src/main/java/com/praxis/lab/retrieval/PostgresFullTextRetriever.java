@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,24 +16,52 @@ import org.springframework.stereotype.Component;
  * <ul>
  * <li>The question is reduced to its meaningful terms ({@link QueryTerms}); each term also matches its
  * synonyms from config/synonyms.yml.</li>
- * <li>First every term must match (AND). If that finds fewer than {@value #MIN_ALL_TERM_RESULTS} chunks, a second
- * search matches any term (OR); its results fill the remaining places after the all-terms results.</li>
+ * <li>Both searches always run: every term must match (AND), and any term may match (OR). The results are merged,
+ * AND results first, then OR results not already included, up to the limit.</li>
  * <li>Ranking: ts_rank_cd (cover density) with length normalization, over tsv_weighted, where section and
  * heading words weigh more than body text.</li>
+ * <li>Number questions ("how much", "total", "was", a dollar word or a year) boost income statements, segment and
+ * sales tables, and MD&amp;A. In addition, up to {@value #FIGURE_RESULTS} all-terms chunks holding a figure row for the
+ * asked measure and year ("Total net sales | Years Ended September 26, 2026 | 478,834") go first: 10-K before 10-Q
+ * (10-Q first if the question says quarter), then income statement, figure table, MD&amp;A, then rank. Plain
+ * relevance ranking cannot do this: a long statement table scores 15-40 times lower than narrative text.</li>
  * </ul>
  */
 @Component
 public class PostgresFullTextRetriever implements Retriever {
 
-	static final int MIN_ALL_TERM_RESULTS = 3;
 	/** ts_rank_cd normalization 1: divide the rank by 1 + log(document length). */
 	static final int LENGTH_NORMALIZATION = 1;
 
 	private static final String TERM = "plainto_tsquery('english', ?)";
+	private static final String PHRASE = "phraseto_tsquery('english', ?)";
+
+	/** "how much", "total", "was", a dollar word, or a year. */
+	static final Pattern NUMBER_QUESTION = Pattern.compile(
+			"(?i)\\b(how\\s+much|how\\s+many|total|was|were|dollars?|usd|millions?|billions?)\\b|\\$|\\b(19|20)\\d{2}\\b");
+
+	/** Score multiplier for number questions: income statements, then figure tables, then MD&amp;A. */
+	static final String NUMBER_BOOST = """
+			CASE
+			  WHEN c.heading ~* '(statements? of (operations|income|earnings)|\\mincome statements?\\M)'
+			       AND c.heading !~* 'comprehensive' THEN 3.0
+			  WHEN c.text LIKE 'Table:%' AND coalesce(c.heading, '') ~*
+			       '(segment|net sales|revenue|results of operations|financial highlights|products and services)' THEN 2.0
+			  WHEN c.section ~* 'MD&A' THEN 1.5
+			  ELSE 1.0
+			END""";
+
+	/** How many figure-row chunks are put first for a number question. */
+	static final int FIGURE_RESULTS = 2;
+	static final Pattern QUARTER_QUESTION = Pattern.compile(
+			"(?i)\\b(quarter|quarters|quarterly|three\\s+months|six\\s+months|nine\\s+months|q[1-4])\\b");
+	private static final Pattern YEAR = Pattern.compile("(19|20)\\d{2}");
+	private static final Set<String> NOT_A_MEASURE = Set.of("how", "much", "many", "was", "were", "dollars", "dollar",
+			"usd", "million", "millions", "billion", "billions");
 
 	private static final String SELECT = """
 			SELECT c.id, c.source_id, s.registry_no, s.company_or_publisher, s.title, c.section, c.context_header,
-			       c.page, c.chunk_no, c.text, ts_rank_cd(c.tsv_weighted, qx.q, %d) AS score
+			       c.page, c.chunk_no, c.text, ts_rank_cd(c.tsv_weighted, qx.q, %d) * %s AS score
 			FROM chunks c
 			JOIN sources s ON s.id = c.source_id
 			CROSS JOIN (SELECT %s AS q) qx
@@ -57,19 +86,36 @@ public class PostgresFullTextRetriever implements Retriever {
 		}
 		SearchFilter f = filter == null ? SearchFilter.NONE : filter;
 		int capped = Math.max(1, Math.min(limit, MAX_LIMIT));
-		List<List<String>> groups = QueryTerms.of(query).groups(synonyms);
+		QueryTerms terms = QueryTerms.of(query);
+		List<List<String>> groups = terms.groups(synonyms);
 		if (groups.isEmpty()) {
 			return List.of();
 		}
+		boolean phrases = !terms.isFallback();
+		Boost boost = boost(query, groups);
+		String all = allTerms(groups, phrases);
 
-		List<RetrievedChunk> results = new ArrayList<>(run(allTerms(groups), "all", groups, capped, f));
-		if (results.size() >= Math.min(MIN_ALL_TERM_RESULTS, capped) || groups.size() < 2) {
+		List<RetrievedChunk> results = new ArrayList<>();
+		Set<Long> seen = new HashSet<>();
+		if (boost.figureRowRegex() != null) {
+			for (RetrievedChunk r : run(all, "figure", groups, boost, Math.min(FIGURE_RESULTS, capped), f, true)) {
+				if (seen.add(r.chunkId())) {
+					results.add(r);
+				}
+			}
+		}
+		for (RetrievedChunk r : run(all, "all", groups, boost, capped, f, false)) {
+			if (results.size() >= capped) {
+				break;
+			}
+			if (seen.add(r.chunkId())) {
+				results.add(r);
+			}
+		}
+		if (groups.size() < 2) {
 			return results;
 		}
-		Set<Long> seen = new HashSet<>();
-		results.forEach(r -> seen.add(r.chunkId()));
-		List<List<String>> flat = List.of(groups.stream().flatMap(List::stream).toList());
-		for (RetrievedChunk r : run(anyTerm(groups), "any", flat, capped, f)) {
+		for (RetrievedChunk r : run(anyTerm(groups, phrases), "any", groups, boost, capped, f, false)) {
 			if (results.size() >= capped) {
 				break;
 			}
@@ -80,21 +126,89 @@ public class PostgresFullTextRetriever implements Retriever {
 		return results;
 	}
 
-	/** (t1 | syn1a | syn1b) & (t2) & ... — each word parsed and stemmed by plainto_tsquery. */
-	static String allTerms(List<List<String>> groups) {
-		return groups.stream().map(g -> "(" + g.stream().map(x -> TERM).collect(Collectors.joining(" || ")) + ")")
+	static boolean isNumberQuestion(String query) {
+		return NUMBER_QUESTION.matcher(query).find();
+	}
+
+	/** Score multiplier SQL; for number questions also the figure-row regex (or null) and the preferred form. */
+	record Boost(String sql, String figureRowRegex, String preferredForm) {
+
+		static final Boost NONE = new Boost("1.0", null, null);
+
+	}
+
+	static Boost boost(String query, List<List<String>> groups) {
+		if (!isNumberQuestion(query)) {
+			return Boost.NONE;
+		}
+		return new Boost(NUMBER_BOOST, figureRowRegex(groups),
+				QUARTER_QUESTION.matcher(query).find() ? "10-Q" : "10-K");
+	}
+
+	/**
+	 * Postgres regex for a table row "[total] measure | ...year... | amount", built from the non-year term groups
+	 * (each with its synonyms) and the first year asked; null if no measure words are left.
+	 */
+	static String figureRowRegex(List<List<String>> groups) {
+		List<String> measure = new ArrayList<>();
+		String year = null;
+		for (List<String> g : groups) {
+			String head = g.get(0);
+			if (YEAR.matcher(head).matches()) {
+				year = year == null ? head : year;
+			}
+			else if (!NOT_A_MEASURE.contains(head.toLowerCase(java.util.Locale.ROOT))
+					&& head.chars().noneMatch(Character::isDigit)) {
+				measure.add("(" + g.stream().map(PostgresFullTextRetriever::wordsRegex).collect(Collectors.joining("|"))
+						+ ")");
+			}
+		}
+		if (measure.isEmpty()) {
+			return null;
+		}
+		String column = year == null ? "[^\\n|]*" : "[^\\n|]*\\m" + year + "\\M[^\\n|]*";
+		return "(^|\\n)\\s*(total\\s+)?" + String.join("\\s+", measure) + "\\s*\\|" + column
+				+ "\\|\\s*\\$?\\s*\\(?[0-9]";
+	}
+
+	/** "net sales" -> "net\\s+sales?": letters only, words joined by whitespace, a trailing s optional. */
+	private static String wordsRegex(String phrase) {
+		return java.util.Arrays.stream(phrase.toLowerCase(java.util.Locale.ROOT).split("\\s+"))
+			.map(w -> w.replaceAll("[^\\p{L}\\p{N}&-]", ""))
+			.filter(w -> !w.isEmpty())
+			.map(w -> (w.endsWith("s") && w.length() > 3 ? w.substring(0, w.length() - 1) : w) + "s?")
+			.collect(Collectors.joining("\\s+"));
+	}
+
+	/**
+	 * (t1 | syn1a | syn1b) &amp; (t2) &amp; ... — words parsed and stemmed by plainto_tsquery; multi-word terms
+	 * ("net sales") by phraseto_tsquery when phrases is true.
+	 */
+	static String allTerms(List<List<String>> groups, boolean phrases) {
+		return groups.stream()
+			.map(g -> "(" + g.stream().map(x -> term(x, phrases)).collect(Collectors.joining(" || ")) + ")")
 			.collect(Collectors.joining(" && "));
 	}
 
 	/** t1 | syn1a | ... | t2 | ... */
-	static String anyTerm(List<List<String>> groups) {
-		return "(" + groups.stream().flatMap(List::stream).map(x -> TERM).collect(Collectors.joining(" || ")) + ")";
+	static String anyTerm(List<List<String>> groups, boolean phrases) {
+		return "(" + groups.stream().flatMap(List::stream).map(x -> term(x, phrases)).collect(Collectors.joining(" || "))
+				+ ")";
 	}
 
-	private List<RetrievedChunk> run(String tsquery, String match, List<List<String>> groups, int limit,
-			SearchFilter f) {
-		StringBuilder sql = new StringBuilder(SELECT.formatted(LENGTH_NORMALIZATION, tsquery));
+	private static String term(String word, boolean phrases) {
+		return phrases && word.contains(" ") ? PHRASE : TERM;
+	}
+
+	/** figureRows: only chunks with a figure row, ordered by preferred form, then chunk kind, then score. */
+	private List<RetrievedChunk> run(String tsquery, String match, List<List<String>> groups, Boost boost, int limit,
+			SearchFilter f, boolean figureRows) {
+		StringBuilder sql = new StringBuilder(SELECT.formatted(LENGTH_NORMALIZATION, boost.sql(), tsquery));
 		List<Object> args = new ArrayList<>(groups.stream().flatMap(List::stream).toList());
+		if (figureRows) {
+			sql.append("  AND c.text ~* ?\n");
+			args.add(boost.figureRowRegex());
+		}
 		if (!f.isEmpty()) {
 			List<String> conditions = new ArrayList<>();
 			if (!f.companies().isEmpty()) {
@@ -109,7 +223,13 @@ public class PostgresFullTextRetriever implements Retriever {
 			sql.append("  AND (").append(NOT_A_FILING).append(" OR (").append(String.join(" AND ", conditions))
 				.append("))\n");
 		}
-		sql.append("ORDER BY score DESC, c.id\nLIMIT ?");
+		if (figureRows) {
+			sql.append("ORDER BY (upper(s.doc_type) = ?) DESC, ").append(NUMBER_BOOST).append(" DESC, score DESC, c.id\nLIMIT ?");
+			args.add(boost.preferredForm());
+		}
+		else {
+			sql.append("ORDER BY score DESC, c.id\nLIMIT ?");
+		}
 		args.add(limit);
 		return jdbc.query(sql.toString(), (rs, i) -> new RetrievedChunk(
 				rs.getLong("id"),

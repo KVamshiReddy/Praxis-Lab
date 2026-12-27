@@ -13,6 +13,6 @@ public record RetrievedChunk(
 		int chunkNo,
 		double score,
 		String text,
-		/** "all" if every search term matched, "any" if found by the OR fallback. */
+		/** "figure" if put first as a figure-row chunk for a number question, "all" if every search term matched, "any" if found by the any-term search. */
 		String match) {
 }
