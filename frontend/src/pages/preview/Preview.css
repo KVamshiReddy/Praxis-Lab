@@ -1,0 +1,216 @@
+/* Preview pages: Agent Lab and Professor View. */
+
+.sample-tag {
+  border-style: dashed;
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.preview-section {
+  margin-top: 32px;
+}
+
+.preview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+/* Six step progress bar */
+
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 28px;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+
+.stepper-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 0;
+  border-top: 2px solid var(--rule);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.stepper-done {
+  border-top-color: var(--accent-line);
+}
+
+.stepper-current {
+  border-top-color: var(--accent);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.stepper-n {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  font-size: 12px;
+}
+
+.stepper-current .stepper-n,
+.stepper-done .stepper-n {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Build form */
+
+.build-form .field-label:first-child {
+  margin-top: 0;
+}
+
+.company-picker {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.company-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.company-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--elevated);
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.company-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* Scores */
+
+.score-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.score-card h3 {
+  font-size: 15px;
+}
+
+.score {
+  font-family: var(--font-head);
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.score .muted {
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+/* Professor View */
+
+.stat-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 20px;
+}
+
+.stat-value {
+  font-family: var(--font-head);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.flag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 20px 20px 20px 40px;
+}
+
+.flag-list li::marker {
+  color: var(--accent);
+}
+
+.flag-text {
+  color: var(--warn);
+  font-weight: 500;
+}
+
+.reflection-block {
+  margin: 0;
+}
+
+.reflection-block dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.reflection-block dt:not(:first-child) {
+  margin-top: 16px;
+}
+
+.reflection-block dd {
+  margin: 4px 0 0;
+}
+
+@media (max-width: 999px) {
+  .preview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stat-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stepper {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .stat-cards,
+  .stepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

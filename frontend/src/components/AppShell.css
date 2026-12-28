@@ -1,0 +1,259 @@
+/* Shared layout: banner, side rail (drawer on small screens), main area. */
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--banner-height);
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.skip-link {
+  position: absolute;
+  top: -48px;
+  left: 16px;
+  z-index: 50;
+  padding: 8px 14px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 8px;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wordmark-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.wordmark-name {
+  color: var(--ink);
+  font-family: var(--font-head);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.wordmark-sub {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.shell-body {
+  display: flex;
+  min-height: calc(100vh - var(--banner-height));
+}
+
+.topbar {
+  display: none;
+}
+
+/* Side rail */
+
+.rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex: 0 0 var(--rail-width);
+  flex-direction: column;
+  gap: 20px;
+  width: var(--rail-width);
+  height: calc(100vh - var(--banner-height));
+  padding: 28px 16px 20px;
+  overflow-y: auto;
+  border-right: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.rail-brand {
+  display: block;
+  padding: 0 4px 20px;
+  border-bottom: 1px solid var(--rule);
+  text-decoration: none;
+}
+
+.nav ul,
+.rail-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: none;
+  transition:
+    background-color 150ms var(--ease),
+    color 150ms var(--ease);
+}
+
+.nav-item:hover {
+  background: var(--elevated);
+  color: var(--ink);
+}
+
+.nav-item .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.nav-active {
+  border-color: var(--rule);
+  background: var(--elevated);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.nav-active .icon {
+  color: var(--accent);
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-tag {
+  flex: none;
+  padding: 0 4px;
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+.rail-slot:empty {
+  display: none;
+}
+
+.rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: auto;
+}
+
+.rail-links a {
+  display: block;
+  padding: 4px 12px;
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.rail-links a:hover {
+  color: var(--ink);
+}
+
+.rail-note {
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* Main area */
+
+.main {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+
+.main > .page-enter {
+  max-width: var(--main-max);
+  margin: 0 auto;
+  padding: 32px;
+}
+
+.scrim {
+  display: none;
+}
+
+/* Below 900px the rail becomes a top bar with a menu button that opens a drawer. */
+@media (max-width: 899px) {
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface);
+  }
+
+  .topbar-brand {
+    text-decoration: none;
+  }
+
+  .menu-button {
+    min-height: 40px;
+    padding: 8px;
+  }
+
+  .rail {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    height: 100vh;
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition:
+      transform 200ms var(--ease),
+      visibility 0s linear 200ms;
+  }
+
+  .shell-open .rail {
+    visibility: visible;
+    transform: none;
+    transition: transform 200ms var(--ease);
+  }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    display: block;
+    border: 0;
+    background: var(--scrim);
+  }
+
+  .main > .page-enter {
+    padding: 24px 16px 40px;
+  }
+}

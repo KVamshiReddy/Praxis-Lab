@@ -228,3 +228,29 @@ export function taskApi(fetchImpl: typeof fetch = (...a) => fetch(...a)): TaskAp
     ask: (question, taskAttemptId) => askTutor(question, { taskAttemptId }, fetchImpl),
   }
 }
+
+// Sources. Mirrors backend com.praxis.lab.sources.Source (GET /api/sources).
+
+export interface Source {
+  id: number
+  registryNo: number | null
+  companyOrPublisher: string
+  title: string
+  docType: string
+  period: string | null
+  url: string | null
+  dateAdded: string | null
+  seeded: boolean
+}
+
+/** GET /api/sources: the source registry rows the tutor answers from. */
+export async function fetchSources(fetchImpl: typeof fetch = fetch): Promise<Source[]> {
+  let res: Response
+  try {
+    res = await fetchImpl('/api/sources')
+  } catch {
+    throw new ApiError(0, "Couldn't reach the backend. Check that it is running, then retry.")
+  }
+  if (!res.ok) throw new ApiError(res.status, `The server returned an error (${res.status}).`)
+  return (await res.json()) as Source[]
+}

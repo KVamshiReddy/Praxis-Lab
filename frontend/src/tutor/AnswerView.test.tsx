@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnswerView } from './AnswerView'
-import type { TutorResponse } from './api'
+import type { TutorResponse } from '../api'
 
 const usage = { inputTokens: 5333, outputTokens: 33, costUsd: 0.000822 }
 
@@ -76,7 +76,7 @@ describe('AnswerView', () => {
     expect(text.endsWith('...')).toBe(true)
   })
 
-  it('ABSTAINED: shows "Not in the approved base"', () => {
+  it('ABSTAINED: shows "Not answered"', () => {
     render(
       <AnswerView
         response={{
@@ -88,7 +88,7 @@ describe('AnswerView', () => {
         }}
       />,
     )
-    expect(screen.getByText('Not in the approved base')).toBeTruthy()
+    expect(screen.getByText('Not answered')).toBeTruthy()
     expect(screen.getByText("The passages found don't contain the answer.")).toBeTruthy()
     expect(screen.queryByRole('button')).toBeNull()
   })
@@ -132,12 +132,12 @@ describe('AnswerView', () => {
     expect(line.className).toBe('usage')
   })
 
-  it('badges: Answered, Not in the approved base, Refused', () => {
+  it('badges: Answered, Not answered, Refused', () => {
     const { unmount } = render(<AnswerView response={answered} />)
     expect(screen.getByText('Answered').className).toBe('badge badge-answered')
     unmount()
     render(<AnswerView response={{ ...answered, status: 'ABSTAINED', reason: 'NOTHING_RETRIEVED', answer: '', citations: [] }} />)
-    expect(screen.getByText('Not in the approved base').className).toBe('badge badge-abstained')
+    expect(screen.getByText('Not answered').className).toBe('badge badge-abstained')
     expect(screen.getByText(/Try naming the company and the fiscal year/)).toBeTruthy()
   })
 
@@ -222,5 +222,23 @@ describe('AnswerView', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
     await userEvent.click(screen.getByRole('button', { name: /^Open source 2/ }))
     expect(onCitationOpen.mock.calls.map(([c]) => c.chunkId)).toEqual([16839, 16900])
+  })
+
+  it('panel mode: a chip asks the panel to show the passage instead of opening it under the answer', async () => {
+    const onToggle = vi.fn()
+    const onCitationOpen = vi.fn()
+    const { rerender } = render(
+      <AnswerView response={answered} onCitationOpen={onCitationOpen} panel={{ open: null, onToggle }} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Source 2' }))
+    expect(onToggle).toHaveBeenLastCalledWith(answered.citations[1])
+    expect(onCitationOpen).toHaveBeenCalledWith(answered.citations[1])
+    expect(screen.queryByRole('region', { name: 'Passage 2' })).toBeNull()
+
+    rerender(<AnswerView response={answered} onCitationOpen={onCitationOpen} panel={{ open: 2, onToggle }} />)
+    expect(screen.getByRole('button', { name: 'Source 2' }).getAttribute('aria-expanded')).toBe('true')
+    await userEvent.click(screen.getByRole('button', { name: 'Source 2' }))
+    expect(onToggle).toHaveBeenLastCalledWith(null)
+    expect(onCitationOpen).toHaveBeenCalledTimes(1)
   })
 })

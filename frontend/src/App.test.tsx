@@ -1,8 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import App, { SessionBar, type Entry } from './App'
-import { askTutor, fetchUsage, TutorError, type StudentUsage, type TutorResponse } from './api'
+import App from './App'
+import { askTutor, fetchSources, fetchUsage, TutorError, type Source, type StudentUsage, type TutorResponse } from './api'
+import { BANNER_TEXT } from './components/Banner'
+import { SessionCost } from './tutor/SessionCost'
+import type { Entry } from './tutor/TutorChat'
 
 const refused: TutorResponse = {
   status: 'REFUSED',
@@ -12,23 +15,68 @@ const refused: TutorResponse = {
   usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
 }
 
-describe('App', () => {
-  it('shows the banner and disables Ask when the box is empty', () => {
-    render(<App ask={vi.fn()} />)
-    expect(screen.getByRole('note').textContent).toContain('Not investment advice.')
-    expect((screen.getByRole('button', { name: 'Ask' }) as HTMLButtonElement).disabled).toBe(true)
+const usage: StudentUsage = { studentId: 1, usedUsd: 0.25, capUsd: 1, remainingUsd: 0.75 }
+
+const answered: TutorResponse = {
+  status: 'ANSWERED',
+  reason: null,
+  answer: "Apple's total net sales were $478,834 million in fiscal 2026 [1].",
+  citations: [
+    {
+      n: 1,
+      chunkId: 16839,
+      registryNo: 1,
+      title: 'Apple 10-K FY2026',
+      section: 'Item 8 Financial Statements',
+      contextHeader: 'Apple Inc. | 10-K | FY ended 2026-09-26 | Item 8 Financial Statements | in millions',
+      snippet: 'Total net sales | 2026 | 478,834',
+      text: 'Table: Consolidated Statements of Operations\nTotal net sales | 2026 | 478,834',
+    },
+  ],
+  usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.0012 },
+}
+
+const sources = [
+  { id: 1, docType: '10-K' },
+  { id: 2, docType: '10-Q' },
+  { id: 3, docType: '10-K' },
+  { id: 4, docType: 'guide' },
+] as Source[]
+
+function openTutor(props: Partial<Parameters<typeof App>[0]> = {}, path = '/tutor') {
+  window.history.replaceState(null, '', path)
+  return render(
+    <App
+      ask={vi.fn()}
+      loadUsage={vi.fn().mockResolvedValue(usage)}
+      loadSources={vi.fn().mockResolvedValue(sources)}
+      {...props}
+    />,
+  )
+}
+
+describe('Source Tutor', () => {
+  it('shows the banner and disables Send when the box is empty', () => {
+    openTutor()
+    expect(screen.getByRole('note').textContent).toBe(BANNER_TEXT)
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(/Answers require a direct filing citation/)).toBeTruthy()
+    expect(screen.getByText(/No buy, sell or hold advice\./)).toBeTruthy()
   })
 
-  it('disables Ask while loading, then shows the answer', async () => {
+  it('disables Send while loading, shows "Looking in the sources...", then the answer', async () => {
     let resolve!: (r: TutorResponse) => void
     const ask = vi.fn(() => new Promise<TutorResponse>((r) => (resolve = r)))
-    render(<App ask={ask} />)
+    openTutor({ ask })
     await userEvent.type(screen.getByLabelText('Question'), 'Should I buy Apple stock?')
-    await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    expect(screen.getByText('Looking in the approved sources…')).toBeTruthy()
-    expect((screen.getByRole('button', { name: 'Asking…' }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.getByText('Looking in the sources...')).toBeTruthy()
+    expect(document.querySelector('.looking .progress-line')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Sending…' }) as HTMLButtonElement).disabled).toBe(true)
     resolve(refused)
     expect(await screen.findByText('The question asks for investment advice.')).toBeTruthy()
+    expect(screen.getByText('Refused').className).toBe('badge badge-refused')
+    expect(screen.queryByText('Looking in the sources...')).toBeNull()
   })
 
   it('shows an error with a retry that asks again', async () => {
@@ -36,7 +84,7 @@ describe('App', () => {
       .fn()
       .mockRejectedValueOnce(new TutorError('unavailable', 'The tutor model is unavailable right now.', 503))
       .mockResolvedValueOnce(refused)
-    render(<App ask={ask} />)
+    openTutor({ ask })
     await userEvent.click(screen.getByRole('button', { name: 'Should I buy Apple stock?' }))
     expect((await screen.findByRole('alert')).textContent).toContain('unavailable')
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -44,78 +92,87 @@ describe('App', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(ask).toHaveBeenCalledTimes(2)
   })
-})
 
-describe('App layout and session bar', () => {
-  const usage: StudentUsage = { studentId: 1, usedUsd: 0.25, capUsd: 1, remainingUsd: 0.75 }
-  const answered: TutorResponse = {
-    status: 'ANSWERED',
-    reason: null,
-    answer: 'Apple depends on suppliers [1].',
-    citations: [],
-    usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.0012 },
-  }
-
-  it('has the Praxis Lab header and a menu with Tutor active and the rest coming soon', () => {
-    render(<App ask={vi.fn()} loadUsage={vi.fn().mockResolvedValue(usage)} />)
-    expect(screen.getByText('Praxis Lab')).toBeTruthy()
-    const nav = screen.getByRole('navigation', { name: 'Main' })
-    expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('Tutor')
-    for (const name of [/Agent Lab/, /Results/]) {
-      const item = screen.getByRole('button', { name }) as HTMLButtonElement
-      expect(item.disabled).toBe(true)
-      expect(item.textContent).toContain('coming soon')
-    }
-  })
-
-  it('shows a loading skeleton and announces answers politely', async () => {
-    let resolve!: (r: TutorResponse) => void
-    render(<App ask={() => new Promise((r) => (resolve = r))} loadUsage={vi.fn().mockResolvedValue(usage)} />)
+  it('announces answers politely', () => {
+    openTutor()
     expect(screen.getByRole('list', { name: 'Questions and answers' }).getAttribute('aria-live')).toBe('polite')
-    await userEvent.click(screen.getByRole('button', { name: 'Should I buy Apple stock?' }))
-    expect(document.querySelectorAll('.skeleton .sk-line')).toHaveLength(3)
-    resolve(refused)
-    expect(await screen.findByText('Refused')).toBeTruthy()
-    expect(document.querySelector('.skeleton')).toBeNull()
   })
 
-  it('counts the session and shows the cap used, refreshing it after each answer', async () => {
+  it('shows the corpus chip counted from the source registry', async () => {
+    openTutor()
+    expect(await screen.findByText('Corpus: 2 SEC 10-Ks, 1 SEC 10-Q')).toBeTruthy()
+  })
+
+  it('leaves the corpus chip out when the sources cannot be read', async () => {
+    openTutor({ loadSources: vi.fn().mockRejectedValue(new Error('down')) })
+    await screen.findByText('Cap: $0.2500 of $1.00 used')
+    expect(screen.queryByText(/^Corpus:/)).toBeNull()
+  })
+
+  it('opens the first cited passage in the right panel when an answer arrives, with the figure highlighted', async () => {
+    openTutor({ ask: vi.fn().mockResolvedValue(answered) })
+    const panel = screen.getByRole('complementary', { name: 'Source passage' })
+    expect(panel.textContent).toContain('Open a citation')
+    await userEvent.click(screen.getByRole('button', { name: "What were Apple's total net sales in fiscal 2026?" }))
+    expect(await within(panel).findByRole('heading', { name: 'Apple Inc. · 10-K · FY ended 2026-09-26' })).toBeTruthy()
+    const marks = within(panel).getByLabelText('Passage 1 text').querySelectorAll('mark')
+    expect([...marks].map((m) => m.textContent)).toEqual(['478,834'])
+    // The passage is in the panel, not repeated under the answer.
+    expect(screen.getAllByRole('region', { name: 'Passage 1' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Source 1' }).getAttribute('aria-expanded')).toBe('true')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
+    expect(screen.queryByRole('region', { name: 'Passage 1' })).toBeNull()
+    expect(panel.textContent).toContain('Open a citation')
+  })
+
+  it('starts with the question from the link (?q=) in the box, without sending it', () => {
+    const ask = vi.fn()
+    openTutor({ ask }, `/tutor?q=${encodeURIComponent("What are P&G's reportable segments?")}`)
+    expect((screen.getByLabelText('Question') as HTMLTextAreaElement).value).toBe("What are P&G's reportable segments?")
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('shows the session cost card in the rail and refreshes the cap after each answer', async () => {
     const loadUsage = vi
       .fn()
       .mockResolvedValueOnce(usage)
       .mockResolvedValueOnce({ ...usage, usedUsd: 0.9512 })
-    render(<App ask={vi.fn().mockResolvedValue(answered)} loadUsage={loadUsage} />)
-    expect(await screen.findByText('Cap: $0.2500 of $1.00 used')).toBeTruthy()
-    expect(screen.getByRole('progressbar', { name: 'Cost cap used' }).getAttribute('aria-valuenow')).toBe('25')
+    openTutor({ ask: vi.fn().mockResolvedValue(answered), loadUsage })
+    const rail = screen.getByRole('complementary', { name: 'Side menu' })
+    const card = within(rail).getByRole('region', { name: 'Session cost' })
+    expect(await within(card).findByText('Cap: $0.2500 of $1.00 used')).toBeTruthy()
+    expect(within(card).getByRole('progressbar', { name: 'Cost cap used' }).getAttribute('aria-valuenow')).toBe('25')
 
-    await userEvent.click(screen.getByRole('button', { name: "What was Apple's total net sales in fiscal 2026?" }))
-    expect(await screen.findByText('Cap: $0.9512 of $1.00 used')).toBeTruthy()
-    const bar = screen.getByRole('progressbar', { name: 'Cost cap used' })
+    await userEvent.click(screen.getByRole('button', { name: "What were Apple's total net sales in fiscal 2026?" }))
+    expect(await within(card).findByText('Cap: $0.9512 of $1.00 used')).toBeTruthy()
+    const bar = within(card).getByRole('progressbar', { name: 'Cost cap used' })
     expect(bar.getAttribute('aria-valuenow')).toBe('95')
     expect(bar.className).toContain('cap-high')
+    expect(card.textContent).toContain('Queries1')
+    expect(card.textContent).toContain('Tokens110')
+    expect(card.textContent).toContain('Est. cost$0.0012')
     expect(loadUsage).toHaveBeenCalledTimes(2)
   })
 
   it('says when the cap cannot be loaded', async () => {
-    render(<App ask={vi.fn()} loadUsage={vi.fn().mockRejectedValue(new Error('down'))} />)
+    openTutor({ loadUsage: vi.fn().mockRejectedValue(new Error('down')) })
     expect(await screen.findByText('Cost cap unavailable.')).toBeTruthy()
   })
 
-  it('SessionBar counts asked, answered, not answered, refused and cost', () => {
+  it('SessionCost counts queries, tokens and cost from real replies', () => {
     const done = (id: number, r: TutorResponse): Entry => ({ id, question: 'q', state: 'done', response: r })
     const entries: Entry[] = [
       done(1, answered),
-      done(2, { ...answered, status: 'ABSTAINED', usage: { inputTokens: 0, outputTokens: 0, costUsd: 0.0008 } }),
+      done(2, { ...answered, status: 'ABSTAINED', usage: { inputTokens: 50, outputTokens: 5, costUsd: 0.0008 } }),
       done(3, refused),
       { id: 4, question: 'q', state: 'error', message: 'x' },
     ]
-    render(<SessionBar entries={entries} usage={usage} />)
-    const text = screen.getByRole('region', { name: 'This session' }).textContent
-    expect(text).toContain('Asked4')
-    expect(text).toContain('Answered1')
-    expect(text).toContain('Not answered1')
-    expect(text).toContain('Refused1')
-    expect(text).toContain('Session cost$0.0020')
+    render(<SessionCost entries={entries} usage={usage} />)
+    const text = screen.getByRole('region', { name: 'Session cost' }).textContent
+    expect(text).toContain('Queries4')
+    expect(text).toContain('Tokens165')
+    expect(text).toContain('Est. cost$0.0020')
   })
 })
 
@@ -130,6 +187,24 @@ describe('fetchUsage', () => {
   it('rejects on an error status', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response('{}', { status: 404 }))
     await expect(fetchUsage(7, fetchImpl)).rejects.toThrow('404')
+  })
+})
+
+describe('fetchSources', () => {
+  it('reads GET /api/sources', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify(sources), { status: 200 }))
+    expect(await fetchSources(fetchImpl)).toEqual(sources)
+    expect(fetchImpl).toHaveBeenCalledWith('/api/sources')
+  })
+
+  it('rejects with the status on an error, and with a plain message when the backend is down', async () => {
+    await expect(fetchSources(vi.fn().mockResolvedValue(new Response('{}', { status: 500 })))).rejects.toMatchObject({
+      status: 500,
+    })
+    await expect(fetchSources(vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))).rejects.toMatchObject({
+      status: 0,
+      message: expect.stringContaining("Couldn't reach the backend"),
+    })
   })
 })
 

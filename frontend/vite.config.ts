@@ -14,5 +14,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    // Process CSS, so the style tests can read stylesheets as raw text.
+    css: true,
   },
 })

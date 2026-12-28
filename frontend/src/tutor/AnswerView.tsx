@@ -1,6 +1,8 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import type { Citation, TutorResponse } from './api'
-import { answerAsPlainText, figuresInAnswer, highlightPassage, parseAnswer, parseHeader, sourceLabel } from './citations'
+import { useEffect, useState } from 'react'
+import type { Citation, TutorResponse } from '../api'
+import { StatusBadge } from '../components/StatusBadge'
+import { answerAsPlainText, parseAnswer, sourceLabel } from './citations'
+import { PassageView } from './PassageView'
 
 interface Explained {
   /** The reason in plain words. */
@@ -53,23 +55,35 @@ const OTHER_ABSTENTION: Explained = { reason: "The approved sources don't answer
 
 const BADGES = {
   ANSWERED: 'Answered',
-  ABSTAINED: 'Not in the approved base',
+  ABSTAINED: 'Not answered',
   REFUSED: 'Refused',
 } as const
+
+/**
+ * Shows cited passages in a separate panel instead of under the answer.
+ * open is the citation number shown there for this answer, or null.
+ */
+export interface PassagePanelControl {
+  open: number | null
+  onToggle: (citation: Citation | null) => void
+}
 
 export function AnswerView({
   response,
   onCitationOpen,
+  panel,
 }: {
   response: TutorResponse
   /** Called when the student opens a cited passage (not when closing it). */
   onCitationOpen?: (citation: Citation) => void
+  /** Without it, an opened passage shows under the answer. */
+  panel?: PassagePanelControl
 }) {
   const status = response.status
   return (
     <div className={`answer answer-${status.toLowerCase()}`}>
-      <span className={`badge badge-${status.toLowerCase()}`}>{BADGES[status]}</span>
-      {status === 'ANSWERED' && <Answered response={response} onCitationOpen={onCitationOpen} />}
+      <StatusBadge kind={status.toLowerCase()}>{BADGES[status]}</StatusBadge>
+      {status === 'ANSWERED' && <Answered response={response} onCitationOpen={onCitationOpen} panel={panel} />}
       {status === 'ABSTAINED' && (
         <Explanation explained={(response.reason && ABSTENTIONS[response.reason]) || OTHER_ABSTENTION} />
       )}
@@ -97,21 +111,26 @@ function Explanation({ explained, message }: { explained: Explained; message?: s
 function Answered({
   response,
   onCitationOpen,
+  panel,
 }: {
   response: TutorResponse
   onCitationOpen?: (citation: Citation) => void
+  panel?: PassagePanelControl
 }) {
-  const [open, setOpen] = useState<number | null>(null)
+  const [inlineOpen, setInlineOpen] = useState<number | null>(null)
+  const open = panel ? panel.open : inlineOpen
   const byN = new Map(response.citations.map((c) => [c.n, c]))
-  const shown = open === null ? undefined : byN.get(open)
+  const shown = panel || open === null ? undefined : byN.get(open)
   const toggle = (n: number) => {
-    if (open === n) {
-      setOpen(null)
+    const c = byN.get(n)
+    if (open === n || !c) {
+      if (panel) panel.onToggle(null)
+      else setInlineOpen(null)
       return
     }
-    setOpen(n)
-    const c = byN.get(n)
-    if (c && onCitationOpen) onCitationOpen(c)
+    if (panel) panel.onToggle(c)
+    else setInlineOpen(n)
+    onCitationOpen?.(c)
   }
   return (
     <>
@@ -135,7 +154,7 @@ function Answered({
           ),
         )}
       </p>
-      {shown && <Passage citation={shown} answer={response.answer} />}
+      {shown && <PassageView citation={shown} answer={response.answer} />}
       {response.citations.length > 0 && (
         <ul className="sources" aria-label="Sources">
           {[...response.citations]
@@ -162,41 +181,6 @@ function Answered({
   )
 }
 
-function Passage({ citation, answer }: { citation: Citation; answer: string }) {
-  const h = parseHeader(citation.contextHeader)
-  const box = useRef<HTMLQuoteElement>(null)
-  const lines = highlightPassage(citation.text || citation.snippet, figuresInAnswer(answer))
-
-  // Scroll the passage box (not the page) to the first highlighted figure.
-  useEffect(() => {
-    const el = box.current
-    const mark = el?.querySelector('mark')
-    if (el && mark) el.scrollTop = Math.max(0, mark.offsetTop - 24)
-  }, [citation.n])
-
-  return (
-    <section className="passage" aria-label={`Passage ${citation.n}`}>
-      <dl>
-        {h.company && <Field label="Company" value={h.company} />}
-        {h.form && <Field label="Form" value={h.form} />}
-        {h.period && <Field label="Period" value={h.period} />}
-        <Field label="Section" value={h.section ?? citation.section ?? '—'} />
-        {h.units && <Field label="Units" value={h.units} />}
-      </dl>
-      {citation.title && <p className="passage-title">{citation.title}</p>}
-      <blockquote ref={box} className="passage-text" tabIndex={0} aria-label={`Passage ${citation.n} text`}>
-        {lines.map((line, i) => (
-          <Fragment key={i}>
-            {i > 0 && '\n'}
-            <span className={line.row ? 'hl-row' : undefined}>
-              {line.parts.map((p, j) => (p.mark ? <mark key={j}>{p.text}</mark> : <Fragment key={j}>{p.text}</Fragment>))}
-            </span>
-          </Fragment>
-        ))}
-      </blockquote>
-    </section>
-  )
-}
 
 function CopyButton({ text }: { text: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -222,14 +206,6 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </>
-  )
-}
 
 function UsageLine({ response }: { response: TutorResponse }) {
   const { inputTokens, outputTokens, costUsd } = response.usage

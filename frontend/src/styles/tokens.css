@@ -1,0 +1,38 @@
+/* Quiet Terminal design tokens. Every color in the app comes from here. */
+:root {
+  --ground: #141619;
+  --surface: #1c1f24;
+  --elevated: #252930;
+  --ink: #eceef2;
+  --muted: #949ba6;
+  --rule: #2e333b;
+  --accent: #d99b26;
+  --accent-ink: #141619;
+
+  /* Derived from the tokens above, for tints and the background grid. */
+  --accent-soft: rgba(217, 155, 38, 0.12);
+  --accent-line: rgba(217, 155, 38, 0.45);
+  --rule-strong: #3d434d;
+  --elevated-hover: #2b3038;
+  --accent-hover: #e4a937;
+  --grid-line: rgba(236, 238, 242, 0.03);
+  --scrim: rgba(20, 22, 25, 0.7);
+
+  /* Status colors: only for meaning, always next to a text label. */
+  --ok: #8fd0a6;
+  --ok-tint: rgba(64, 150, 96, 0.16);
+  --warn: #e8a872;
+  --warn-tint: rgba(214, 120, 50, 0.14);
+  --bad: #ee9a94;
+  --bad-tint: rgba(210, 80, 72, 0.15);
+
+  --font-head: 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --rail-width: 240px;
+  --banner-height: 36px;
+  --main-max: 1180px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}

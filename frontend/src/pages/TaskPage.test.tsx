@@ -1,11 +1,15 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi, type Mocked } from 'vitest'
-import App from './App'
-import { ApiError, taskApi, type Attempt, type TaskApi, type TaskDetail, type TutorResponse } from './api'
-import { parseRoute } from './routes'
-import { TaskPage } from './TaskPage'
-import { TasksPage } from './TasksPage'
+import { beforeEach, describe, expect, it, vi, type Mocked } from 'vitest'
+import App from '../App'
+import { ApiError, taskApi, type Attempt, type TaskApi, type TaskDetail, type TutorResponse } from '../api'
+import { renderAt } from '../test-utils'
+import { TaskPage as TaskPageView } from './TaskPage'
+import { TasksPage as TasksPageView } from './TasksPage'
+
+// The pages use router links, so they render inside a router.
+const TasksPage = (props: Parameters<typeof TasksPageView>[0]) => renderAt(<TasksPageView {...props} />, '/tasks')
+const TaskPage = (props: Parameters<typeof TaskPageView>[0]) => renderAt(<TaskPageView {...props} />, '/tasks/T1')
 
 const task: TaskDetail = {
   id: 'T1',
@@ -84,47 +88,61 @@ function fakeApi(over: Partial<TaskApi> = {}): Mocked<TaskApi> {
 }
 
 beforeEach(() => window.localStorage.clear())
-afterEach(() => {
-  window.location.hash = ''
-})
-
-describe('parseRoute', () => {
-  it('reads the tutor, the task list and a task', () => {
-    expect(parseRoute('')).toEqual({ page: 'tutor' })
-    expect(parseRoute('#tutor')).toEqual({ page: 'tutor' })
-    expect(parseRoute('#tasks')).toEqual({ page: 'tasks' })
-    expect(parseRoute('#tasks/T2')).toEqual({ page: 'task', id: 'T2' })
-    expect(parseRoute('#tasks/../x')).toEqual({ page: 'tutor' })
-  })
-})
 
 describe('Job Tasks menu and list', () => {
-  it('the Job Tasks menu item is enabled and opens the task list', async () => {
+  it('the Job Tasks menu item opens the task list and is marked current', async () => {
     const api = fakeApi()
-    render(<App ask={vi.fn()} loadUsage={vi.fn().mockResolvedValue({ studentId: 1, usedUsd: 0, capUsd: 1, remainingUsd: 1 })} taskApi={api} />)
+    window.history.replaceState(null, '', '/tutor')
+    render(
+      <App
+        ask={vi.fn()}
+        loadUsage={vi.fn().mockResolvedValue({ studentId: 1, usedUsd: 0, capUsd: 1, remainingUsd: 1 })}
+        loadSources={vi.fn().mockResolvedValue([])}
+        taskApi={api}
+      />,
+    )
     const link = screen.getByRole('link', { name: 'Job Tasks' })
-    expect(link.getAttribute('href')).toBe('#tasks')
-    act(() => {
-      window.location.hash = '#tasks'
-      window.dispatchEvent(new HashChangeEvent('hashchange'))
-    })
-    expect(await screen.findByRole('heading', { name: 'Job Tasks' })).toBeTruthy()
+    expect(link.getAttribute('href')).toBe('/tasks')
+    await userEvent.click(link)
+    expect(await screen.findByRole('heading', { name: 'Job Tasks', level: 1 })).toBeTruthy()
+    expect(window.location.pathname).toBe('/tasks')
     expect(screen.getByRole('link', { name: 'Job Tasks' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.getByRole('link', { name: 'Tutor' }).getAttribute('aria-current')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Source Tutor' }).getAttribute('aria-current')).toBeNull()
+    expect(document.title).toBe('Job Tasks · Praxis Lab')
   })
 
   it('shows one card per task with a link to the task', async () => {
-    render(<TasksPage api={fakeApi()} />)
-    const cards = await screen.findAllByRole('listitem')
+    TasksPage({ api: fakeApi() })
+    const list = await screen.findByRole('list', { name: 'Tasks' })
+    const cards = within(list).getAllByRole('listitem')
     expect(cards).toHaveLength(2)
     expect(within(cards[1]).getByText('Apple · Microsoft')).toBeTruthy()
     expect(within(cards[1]).getByText('10 checks')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Open task T1: Microsoft fact sheet' }).getAttribute('href')).toBe('#tasks/T1')
+    expect(screen.getByRole('link', { name: 'Open task T1: Microsoft fact sheet' }).getAttribute('href')).toBe('/tasks/T1')
+  })
+
+  it('shows each task as Not started, In progress or Submitted from the saved attempt', async () => {
+    window.localStorage.setItem('praxis.taskAttempt.T1', '11')
+    window.localStorage.setItem('praxis.taskAttempt.T2', '12')
+    const api = fakeApi({
+      listTasks: vi.fn().mockResolvedValue([
+        { id: 'T1', title: 'One', companies: ['Apple'], teaser: 't', checks: 1 },
+        { id: 'T2', title: 'Two', companies: ['Apple'], teaser: 't', checks: 1 },
+        { id: 'T3', title: 'Three', companies: ['Apple'], teaser: 't', checks: 1 },
+      ]),
+      getAttempt: vi.fn().mockImplementation(async (id: number) => attempt({ id, status: id === 12 ? 'SUBMITTED' : 'DRAFT' })),
+    })
+    TasksPage({ api })
+    const list = await screen.findByRole('list', { name: 'Tasks' })
+    const cards = within(list).getAllByRole('listitem')
+    expect(await within(cards[0]).findByText('In progress')).toBeTruthy()
+    expect(await within(cards[1]).findByText('Submitted')).toBeTruthy()
+    expect(await within(cards[2]).findByText('Not started')).toBeTruthy()
   })
 
   it('shows an error with a retry when the list fails', async () => {
     const api = fakeApi({ listTasks: vi.fn().mockRejectedValueOnce(new ApiError(0, "Couldn't reach the backend.")).mockResolvedValue([]) })
-    render(<TasksPage api={api} />)
+    TasksPage({ api })
     expect((await screen.findByRole('alert')).textContent).toContain("Couldn't reach")
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
@@ -134,7 +152,7 @@ describe('Job Tasks menu and list', () => {
 describe('TaskPage', () => {
   it('starts an attempt and shows the brief, worksheet and tutor side by side', async () => {
     const api = fakeApi()
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     expect(await screen.findByRole('heading', { name: 'Microsoft fact sheet' })).toBeTruthy()
     expect(screen.getByLabelText('Brief').textContent).toContain('one-page fact sheet')
     expect(screen.getByRole('region', { name: 'Brief and worksheet' })).toBeTruthy()
@@ -153,7 +171,7 @@ describe('TaskPage', () => {
         }),
       ),
     })
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     expect(await screen.findByText('What was revenue?')).toBeTruthy()
     expect((screen.getByLabelText('Your answer for the analyst') as HTMLTextAreaElement).value).toBe('Draft answer')
     expect(api.getAttempt).toHaveBeenCalledWith(11)
@@ -163,7 +181,7 @@ describe('TaskPage', () => {
   it('starts a new attempt when the saved one is gone', async () => {
     window.localStorage.setItem('praxis.taskAttempt.T1', '99')
     const api = fakeApi({ getAttempt: vi.fn().mockRejectedValue(new ApiError(404, 'no task attempt 99')) })
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     await screen.findByRole('heading', { name: 'Microsoft fact sheet' })
     expect(api.startAttempt).toHaveBeenCalledWith('T1')
     expect(window.localStorage.getItem('praxis.taskAttempt.T1')).toBe('11')
@@ -172,7 +190,7 @@ describe('TaskPage', () => {
   it('autosaves the answer, check rows and reflections', async () => {
     const api = fakeApi()
     const user = userEvent.setup()
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     await user.type(await screen.findByLabelText('Your answer for the analyst'), 'Revenue was $331,839 million.')
     await user.click(screen.getByRole('button', { name: 'Add check' }))
     expect((screen.getByLabelText('Row 1 what you checked') as HTMLSelectElement).value).toBe('T1-C1')
@@ -197,7 +215,7 @@ describe('TaskPage', () => {
 
   it('adds rows for the next unused check, allows "Other" with a label, and removes rows', async () => {
     const user = userEvent.setup()
-    render(<TaskPage taskId="T1" api={fakeApi()} />)
+    TaskPage({ taskId: 'T1', api: fakeApi() })
     await user.click(await screen.findByRole('button', { name: 'Add check' }))
     await user.click(screen.getByRole('button', { name: 'Add check' }))
     expect((screen.getByLabelText('Row 2 what you checked') as HTMLSelectElement).value).toBe('T1-C2')
@@ -209,8 +227,21 @@ describe('TaskPage', () => {
     expect((screen.getByLabelText('Row 1 label') as HTMLInputElement).value).toBe('Fiscal year end')
   })
 
+  it('Save draft saves now, and the worksheet hint says sources are tracked', async () => {
+    const api = fakeApi()
+    const user = userEvent.setup()
+    TaskPage({ taskId: 'T1', api })
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }))
+    expect(api.saveAttempt).toHaveBeenCalledWith(11, { answer: '', checks: [], reflections: { aiHelped: '', checked: '', nextTime: '' } })
+    expect(await screen.findByText('Saved')).toBeTruthy()
+    expect(
+      screen.getByText('Open the source before you mark a number Verified. Your professor can see whether you did.'),
+    ).toBeTruthy()
+    expect(document.title).toBe('Microsoft fact sheet · Praxis Lab')
+  })
+
   it('limits each reflection to 1,500 characters and shows a counter', async () => {
-    render(<TaskPage taskId="T1" api={fakeApi()} />)
+    TaskPage({ taskId: 'T1', api: fakeApi() })
     const box = (await screen.findByLabelText('What would you do differently next time?')) as HTMLTextAreaElement
     expect(box.maxLength).toBe(1500)
     expect(screen.getAllByText('0 / 1,500')).toHaveLength(3)
@@ -219,7 +250,7 @@ describe('TaskPage', () => {
   it('asks the tutor for this attempt and logs opened citations only when opening', async () => {
     const api = fakeApi()
     const user = userEvent.setup()
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     await user.type(await screen.findByLabelText('Question for the tutor'), 'What was revenue?{Enter}')
     expect(await screen.findByText(/total revenue was \$331,839 million/)).toBeTruthy()
     expect(api.ask).toHaveBeenCalledWith('What was revenue?', 11)
@@ -233,9 +264,9 @@ describe('TaskPage', () => {
   it('submit saves first, then shows a short summary and locks the worksheet and chat', async () => {
     const api = fakeApi()
     const user = userEvent.setup()
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     await user.type(await screen.findByLabelText('Your answer for the analyst'), 'Final answer.')
-    await user.click(screen.getByRole('button', { name: 'Submit attempt' }))
+    await user.click(screen.getByRole('button', { name: 'Submit task' }))
 
     const summary = await screen.findByRole('region', { name: 'Attempt summary' })
     expect(summary.textContent).toContain('2 questions asked; 1 source opened')
@@ -244,7 +275,7 @@ describe('TaskPage', () => {
     expect(api.saveAttempt).toHaveBeenCalledWith(11, expect.objectContaining({ answer: 'Final answer.' }))
     expect(api.saveAttempt.mock.invocationCallOrder.at(-1)).toBeLessThan(api.submitAttempt.mock.invocationCallOrder[0])
     expect((screen.getByLabelText('Your answer for the analyst') as HTMLTextAreaElement).disabled).toBe(true)
-    expect(screen.queryByRole('button', { name: 'Submit attempt' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Submit task' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add check' })).toBeNull()
     expect(screen.getByText('This attempt is submitted, so the tutor is closed for it.')).toBeTruthy()
     expect(screen.queryByLabelText('Question for the tutor')).toBeNull()
@@ -253,7 +284,7 @@ describe('TaskPage', () => {
   it('shows why a save failed', async () => {
     const api = fakeApi({ saveAttempt: vi.fn().mockRejectedValue(new ApiError(400, 'reflection checked is longer than 1,500 characters')) })
     const user = userEvent.setup()
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     await user.type(await screen.findByLabelText('Your answer for the analyst'), 'x')
     expect(await screen.findByText(/Not saved: reflection checked is longer/, undefined, { timeout: 3000 })).toBeTruthy()
   })
@@ -262,7 +293,7 @@ describe('TaskPage', () => {
     window.localStorage.setItem('praxis.taskAttempt.T1', '11')
     const api = fakeApi({ getAttempt: vi.fn().mockResolvedValue(attempt({ status: 'SUBMITTED', answer: 'Done.' })) })
     const user = userEvent.setup()
-    render(<TaskPage taskId="T1" api={api} />)
+    TaskPage({ taskId: 'T1', api })
     expect(await screen.findByRole('region', { name: 'Attempt summary' })).toBeTruthy()
     expect((screen.getByLabelText('Your answer for the analyst') as HTMLTextAreaElement).disabled).toBe(true)
     await user.click(screen.getByRole('button', { name: 'Start a new attempt' }))
