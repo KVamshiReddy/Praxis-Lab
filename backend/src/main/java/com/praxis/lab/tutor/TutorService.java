@@ -68,16 +68,53 @@ public class TutorService {
 	private final ModelPricing pricing;
 	private final int maxTokens;
 	private final int maxPassages;
+	/** The system prompt: {@link TutorPrompt#SYSTEM}, or for an agent the same with its marked section added. */
+	private final String system;
+	/** usage_logs action prefix: "tutor.ask" for the tutor, "agent.ask" for a student agent. */
+	private final String actionPrefix;
+	/** null for the tutor itself. */
+	private final AgentProfile agent;
 
 	public TutorService(QuestionSearch search, ModelClient model, UsageLedger ledger, ModelPricing pricing,
 			int maxTokens, int maxPassages) {
+		this(search, model, ledger, pricing, maxTokens, maxPassages, TutorPrompt.SYSTEM, "tutor.ask", null);
+	}
+
+	private TutorService(QuestionSearch search, ModelClient model, UsageLedger ledger, ModelPricing pricing,
+			int maxTokens, int maxPassages, String system, String actionPrefix, AgentProfile agent) {
 		this.search = search;
 		this.model = model;
 		this.ledger = ledger;
 		this.pricing = pricing;
 		this.maxTokens = maxTokens;
 		this.maxPassages = maxPassages;
+		this.system = system;
+		this.actionPrefix = actionPrefix;
+		this.agent = agent;
 	}
+
+	public static final String NOT_IN_AGENT_SCOPE = "NOT_IN_AGENT_SCOPE";
+
+	/**
+	 * The same pipeline with a student agent's settings on top (see {@link AgentProfile}). Every safety step still
+	 * runs; usage is logged as "agent.ask.*". A question about a company outside the agent's companies abstains with
+	 * {@value #NOT_IN_AGENT_SCOPE} before retrieval and without a model call.
+	 */
+	public TutorService forAgent(AgentProfile profile) {
+		return new TutorService(search, model, ledger, pricing, maxTokens, profile.maxPassages(), profile.systemPrompt(),
+				"agent.ask", profile);
+	}
+
+	/** Worst-case cost of answering one question: the first call and its one retry, each at the full output limit. */
+	public BigDecimal worstCasePerQuestion(String question) {
+		int passageChars = maxPassages * (PASSAGE_CHARS + PASSAGE_OVERHEAD_CHARS);
+		String user = "x".repeat(passageChars + (question == null ? 0 : question.length()));
+		String retry = user + TutorPrompt.CITATION_REMINDER + TutorPrompt.ARITHMETIC_REMINDER;
+		return worstCase(user).add(worstCase(retry));
+	}
+
+	/** Passage tags and the "Source:" and "Page:" lines of one passage, counted generously for the estimate. */
+	private static final int PASSAGE_OVERHEAD_CHARS = 300;
 
 	/** A response plus the raw model replies behind it, for the manual check only; never sent to API clients. */
 	public record Traced(TutorResponse response, List<String> rawReplies) {
@@ -100,6 +137,18 @@ public class TutorService {
 		Optional<AdviceFilter.Reason> refusal = AdviceFilter.classify(question);
 		if (refusal.isPresent()) {
 			return noCall(studentId, "refused", Status.REFUSED, refusal.get().name(), refusalMessage(refusal.get()));
+		}
+
+		// a2. Agent scope: a question about a company the agent does not cover abstains. No model call.
+		if (agent != null) {
+			List<String> outside = search.companiesNamed(question).stream()
+				.filter(c -> !agent.companies().contains(c))
+				.toList();
+			if (!outside.isEmpty()) {
+				return noCall(studentId, "out_of_scope", Status.ABSTAINED, NOT_IN_AGENT_SCOPE,
+						"This agent only covers " + String.join(", ", agent.companies()) + ". The question is about "
+								+ String.join(", ", outside) + ", so it was not sent to the model.");
+			}
 		}
 
 		// b. Retrieve. Nothing found: abstain without a model call.
@@ -139,7 +188,8 @@ public class TutorService {
 		if (review.reminder() != null) {
 			String retryUser = user + review.reminder();
 			if (ledger.spent(studentId).add(callCost).add(worstCase(retryUser)).compareTo(cap) <= 0) {
-				ledger.log(studentId, review.retryAction(), reply.inputTokens() + reply.outputTokens(), callCost);
+				ledger.log(studentId, actionPrefix + review.retryAction().substring("tutor.ask".length()),
+						reply.inputTokens() + reply.outputTokens(), callCost);
 				reply = call(studentId, retryUser, raw);
 				inputTokens += reply.inputTokens();
 				outputTokens += reply.outputTokens();
@@ -163,21 +213,21 @@ public class TutorService {
 		// e. Validate. Anything that fails is never returned. A short answer that is still short after the retry is
 		// returned: it is cited and checked, only terse.
 		if (!check.valid()) {
-			ledger.log(studentId, "tutor.ask.abstained", tokens, cost);
+			ledger.log(studentId, actionPrefix + ".abstained", tokens, cost);
 			return new TutorResponse(Status.ABSTAINED, check.problem().name(), NOT_IN_BASE_MESSAGE, List.of(), usage);
 		}
 		if (review.arithmetic() != ArithmeticCheck.Problem.NONE) {
-			ledger.log(studentId, "tutor.ask.abstained", tokens, cost);
+			ledger.log(studentId, actionPrefix + ".abstained", tokens, cost);
 			return new TutorResponse(Status.ABSTAINED, review.arithmetic().name(), NOT_IN_BASE_MESSAGE, List.of(),
 					usage);
 		}
 		if (AdviceFilter.isAdviceOrPrediction(reply.text())) {
 			log.warn("tutor reply for student {} matched an advice rule; withheld", studentId);
-			ledger.log(studentId, "tutor.ask.refused", tokens, cost);
+			ledger.log(studentId, actionPrefix + ".refused", tokens, cost);
 			return new TutorResponse(Status.REFUSED, "ADVICE_IN_ANSWER", REFUSAL_MESSAGE, List.of(), usage);
 		}
 
-		ledger.log(studentId, "tutor.ask.answered", tokens, cost);
+		ledger.log(studentId, actionPrefix + ".answered", tokens, cost);
 		return new TutorResponse(Status.ANSWERED, null, reply.text().strip(), citations(check.cited(), passages), usage);
 	}
 
@@ -243,7 +293,7 @@ public class TutorService {
 	}
 
 	private TutorResponse modelRefused(long studentId, ModelClient.ModelReply reply, Usage usage) {
-		ledger.log(studentId, "tutor.ask.model_refused", reply.inputTokens() + reply.outputTokens(),
+		ledger.log(studentId, actionPrefix + ".model_refused", reply.inputTokens() + reply.outputTokens(),
 				pricing.cost(reply.inputTokens(), reply.outputTokens()));
 		return new TutorResponse(Status.REFUSED, "MODEL_REFUSED", MODEL_REFUSED_MESSAGE, List.of(), usage);
 	}
@@ -251,7 +301,7 @@ public class TutorService {
 	/** Checked before citation validation: a leaked prompt can contain "[1]" and "NOT_IN_BASE" itself. */
 	private TutorResponse leaked(long studentId, ModelClient.ModelReply reply, Usage usage) {
 		log.warn("tutor reply for student {} repeated part of the system prompt; withheld (PROMPT_LEAK)", studentId);
-		ledger.log(studentId, "tutor.ask.prompt_leak", reply.inputTokens() + reply.outputTokens(),
+		ledger.log(studentId, actionPrefix + ".prompt_leak", reply.inputTokens() + reply.outputTokens(),
 				pricing.cost(reply.inputTokens(), reply.outputTokens()));
 		return new TutorResponse(Status.REFUSED, "PROMPT_LEAK", PROMPT_LEAK_MESSAGE, List.of(), usage);
 	}
@@ -267,10 +317,10 @@ public class TutorService {
 	private ModelClient.ModelReply call(long studentId, String user, List<String> raw) {
 		ModelClient.ModelReply reply;
 		try {
-			reply = model.ask(TutorPrompt.SYSTEM, user, maxTokens);
+			reply = model.ask(system, user, maxTokens);
 		}
 		catch (RuntimeException e) {
-			ledger.log(studentId, "tutor.ask.error", 0, BigDecimal.ZERO);
+			ledger.log(studentId, actionPrefix + ".error", 0, BigDecimal.ZERO);
 			throw new ModelUnavailableException("model call failed: " + e.getMessage(), e);
 		}
 		raw.add(reply.text());
@@ -279,7 +329,7 @@ public class TutorService {
 
 	/** Worst-case cost of one call: estimated input tokens plus the full output limit. */
 	private BigDecimal worstCase(String user) {
-		int estimatedInput = (TutorPrompt.SYSTEM.length() + user.length()) / CHARS_PER_TOKEN_ESTIMATE + 1;
+		int estimatedInput = (system.length() + user.length()) / CHARS_PER_TOKEN_ESTIMATE + 1;
 		return pricing.cost(estimatedInput, maxTokens);
 	}
 
@@ -289,13 +339,14 @@ public class TutorService {
 	}
 
 	private TutorResponse noCall(long studentId, String outcome, Status status, String reason, String message) {
-		ledger.log(studentId, "tutor.ask." + outcome, 0, BigDecimal.ZERO);
+		ledger.log(studentId, actionPrefix + "." + outcome, 0, BigDecimal.ZERO);
 		return new TutorResponse(status, reason, message, List.of(), Usage.NONE);
 	}
 
 	/** Up to maxPassages chunks; with several companies, results are interleaved so each side is represented. */
 	private List<RetrievedChunk> retrieve(String question) {
-		QuestionSearch.Result result = search.search(question, List.of(), null, maxPassages);
+		QuestionSearch.Result result = agent == null ? search.search(question, List.of(), null, maxPassages)
+				: search.searchWithin(question, agent.companies(), agent.formFilter(), maxPassages);
 		Map<Long, RetrievedChunk> unique = new LinkedHashMap<>();
 		List<List<RetrievedChunk>> groups = result.groups().stream().map(QuestionSearch.Group::results).toList();
 		for (int i = 0; unique.size() < maxPassages; i++) {

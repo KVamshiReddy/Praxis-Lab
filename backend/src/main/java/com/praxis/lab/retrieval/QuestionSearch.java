@@ -33,6 +33,36 @@ public class QuestionSearch {
 		this.resolver = resolver;
 	}
 
+	/** Names (config/companies.yml "name") of the companies the question names, in order. */
+	public List<String> companiesNamed(String question) {
+		return resolver.resolve(question).companies().stream().map(CompanyResolver.Company::name).toList();
+	}
+
+	/**
+	 * Like {@link #search} for a student agent limited to some companies. The question's own companies are used when
+	 * it names any (the caller has already checked they are in scope). A question across "all companies" is searched
+	 * once per company in scope. A question that names none is searched once, filtered to the companies in scope, or
+	 * without a company filter when every company is in scope (as the tutor does).
+	 */
+	public Result searchWithin(String question, List<String> scope, String form, int limit) {
+		CompanyResolver.Resolution resolution = resolver.resolve(question);
+		boolean allInScope = resolver.all().stream().allMatch(c -> scope.contains(c.name()));
+		if (!resolution.companies().isEmpty() || allInScope) {
+			return search(question, List.of(), form, limit);
+		}
+		if (ALL_COMPANIES.matcher(question).find()) {
+			return search(question, scope, form, limit);
+		}
+		List<String> registryNames = scope.stream()
+			.map(n -> resolver.find(n).orElseThrow(() -> new IllegalArgumentException("unknown company '" + n + "'")))
+			.map(CompanyResolver.Company::registryName)
+			.toList();
+		int capped = Math.max(1, Math.min(limit, Retriever.MAX_LIMIT));
+		SearchFilter filter = new SearchFilter(registryNames, form);
+		return new Result(question, resolution.searchText(), List.copyOf(scope), filter.form(),
+				List.of(new Group(null, retriever.search(resolution.searchText(), capped, filter))));
+	}
+
 	/** @throws IllegalArgumentException for an unknown company or a form other than 10-K / 10-Q */
 	public Result search(String question, List<String> explicitCompanies, String form, int limit) {
 		CompanyResolver.Resolution resolution = resolver.resolve(question);
