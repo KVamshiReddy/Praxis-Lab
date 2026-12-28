@@ -129,7 +129,7 @@ public final class GoldScorer {
 	 * True if the answer holds the number, ignoring thousands commas, "$" and "million": "$478,834 million" and
 	 * "478834" both match "478,834"; "4,788,340" and "478,834.5" do not.
 	 */
-	static boolean containsNumber(String answer, String expected) {
+	public static boolean containsNumber(String answer, String expected) {
 		if (answer == null) {
 			return false;
 		}
