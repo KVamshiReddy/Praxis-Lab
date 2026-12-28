@@ -36,20 +36,43 @@ public class PostgresFullTextRetriever implements Retriever {
 	private static final String TERM = "plainto_tsquery('english', ?)";
 	private static final String PHRASE = "phraseto_tsquery('english', ?)";
 
-	/** "how much", "total", "was", a dollar word, or a year. */
+	/** "how much", "total", "was", a dollar word, a balance sheet measure, or a year. */
 	static final Pattern NUMBER_QUESTION = Pattern.compile(
-			"(?i)\\b(how\\s+much|how\\s+many|total|was|were|dollars?|usd|millions?|billions?)\\b|\\$|\\b(19|20)\\d{2}\\b");
+			"(?i)\\b(how\\s+much|how\\s+many|total|was|were|dollars?|usd|millions?|billions?"
+					+ "|assets|liabilit(y|ies)|deposits?|cash|equity|debt)\\b|\\$|\\b(19|20)\\d{2}\\b");
 
-	/** Score multiplier for number questions: income statements, then figure tables, then MD&amp;A. */
-	static final String NUMBER_BOOST = """
-			CASE
-			  WHEN c.heading ~* '(statements? of (operations|income|earnings)|\\mincome statements?\\M|\\mbalance sheets?\\M|statements? of financial (position|condition))'
-			       AND c.heading !~* '(comprehensive|average)' THEN 3.0
-			  WHEN c.text LIKE 'Table:%' AND coalesce(c.heading, '') ~*
-			       '(segment|net sales|revenue|results of operations|financial highlights|products and services)' THEN 2.0
-			  WHEN c.section ~* 'MD&A' THEN 1.5
-			  ELSE 1.0
-			END""";
+	/** A heading that starts with a statement name, optionally after "Consolidated" or "Condensed consolidated". */
+	private static final String STATEMENT_HEADING = "c.heading ~* '^\\s*((condensed\\s+)?consolidated\\s+)?";
+
+	/**
+	 * Consolidated income statement or balance sheet (not comprehensive income or average balances). The heading must
+	 * start with the statement's name, so a note "... carried on the Consolidated balance sheets" is not one.
+	 */
+	static final String CONSOLIDATED = STATEMENT_HEADING + "(statements? of (operations|income|earnings)|income statements?"
+			+ "|balance sheets?|statements? of financial (position|condition))' AND c.heading !~* '(comprehensive|average)'";
+	/** Consolidated cash flow statement: just below, since it repeats net income and changes in balance sheet lines. */
+	static final String CASH_FLOWS = STATEMENT_HEADING + "(statements? of cash flows?|cash flows? statements?)'";
+
+	/**
+	 * Score multiplier for number questions. A question that names a segment (or says "segment") ranks segment chunks
+	 * first; any other question ranks the consolidated statements first and segment chunks last, so a segment's
+	 * figure is not taken for the company's.
+	 */
+	static String numberBoost(boolean segmentQuestion, String segmentChunk) {
+		String segment = segmentQuestion ? "4.0" : "0.5";
+		return """
+				CASE
+				  %s
+				  WHEN %s THEN 3.0
+				  WHEN %s THEN 2.5
+				  %s
+				  WHEN c.text LIKE 'Table:%%' AND coalesce(c.heading, '') ~*
+				       '(net sales|revenue|results of operations|financial highlights|products and services)' THEN 2.0
+				  WHEN c.section ~* 'MD&A' THEN 1.5
+				  ELSE 1.0
+				END""".formatted(segmentQuestion ? "WHEN " + segmentChunk + " THEN " + segment : "", CONSOLIDATED, CASH_FLOWS,
+				segmentQuestion ? "" : "WHEN " + segmentChunk + " THEN " + segment);
+	}
 
 	/** Sort key putting 10-Q chunks after 10-K and non-filing chunks. */
 	static final String ANNUAL_FIRST = "(upper(s.doc_type) LIKE '10-Q%') ASC";
@@ -70,7 +93,10 @@ public class PostgresFullTextRetriever implements Retriever {
 			"higher", "highest", "lower", "lowest", "larger", "largest", "smaller", "smallest", "bigger", "greater",
 			"more", "less", "difference");
 	private static final Set<String> NOT_A_MEASURE = Set.of("how", "much", "many", "was", "were", "dollars", "dollar",
-			"usd", "million", "millions", "billion", "billions",
+			"usd", "million", "millions", "billion", "billions", "end", "ended", "ending",
+			// generic words that name no row: "the five companies", "its latest fiscal year"
+			"company", "companies", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+			"latest", "last", "recent", "current", "month", "months", "week", "weeks", "period",
 			// dates ("at December 31, 2025") name the column, not the row
 			"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
 			"november", "december");
@@ -89,10 +115,45 @@ public class PostgresFullTextRetriever implements Retriever {
 
 	private final JdbcTemplate jdbc;
 	private final Synonyms synonyms;
+	/** Question side: names a segment, or says "segment". Null if no segments are configured. */
+	private final Pattern segmentQuestion;
+	/** SQL condition for a segment chunk: heading names a segment, or a row or line starts with a segment name. */
+	private final String segmentChunk;
 
-	public PostgresFullTextRetriever(JdbcTemplate jdbc, Synonyms synonyms) {
+	public PostgresFullTextRetriever(JdbcTemplate jdbc, Synonyms synonyms, CompanyResolver companies) {
 		this.jdbc = jdbc;
 		this.synonyms = synonyms;
+		List<String> segments = companies.segments();
+		this.segmentQuestion = segmentQuestionPattern(segments);
+		this.segmentChunk = segmentChunkSql(segments);
+	}
+
+	static Pattern segmentQuestionPattern(List<String> segments) {
+		String names = segments.stream().map(Pattern::quote).collect(Collectors.joining("|"));
+		return Pattern.compile("(?i)(?<![\\p{L}\\p{N}])(segments?" + (names.isEmpty() ? "" : "|" + names)
+				+ ")(?![\\p{L}\\p{N}])");
+	}
+
+	static String segmentChunkSql(List<String> segments) {
+		String names = segments.stream().map(PostgresFullTextRetriever::postgresLiteralRegex)
+			.collect(Collectors.joining("|"));
+		if (names.isEmpty()) {
+			return "coalesce(c.heading, '') ~* 'segment'";
+		}
+		return "(coalesce(c.heading, '') ~* '(segment|" + names + ")' OR c.text ~* '(^|\\n)\\s*(" + names
+				+ ")\\s*(\\||:|\\n)')";
+	}
+
+	/**
+	 * Escapes a config name for a Postgres regex inside a single-quoted SQL literal. An apostrophe matches any
+	 * character, so "Sam's Club" also matches "Sam’s Club" and no quote reaches the SQL.
+	 */
+	static String postgresLiteralRegex(String name) {
+		return name.replaceAll("([\\\\.^$|?*+()\\[\\]{}])", "\\\\$1").replace("'", ".").replace("’", ".");
+	}
+
+	boolean isSegmentQuestion(String query) {
+		return segmentQuestion.matcher(query).find();
 	}
 
 	@Override
@@ -108,14 +169,14 @@ public class PostgresFullTextRetriever implements Retriever {
 			return List.of();
 		}
 		boolean phrases = !terms.isFallback();
-		Boost boost = boost(query, groups);
+		Boost boost = boost(query, groups, isSegmentQuestion(query), segmentChunk);
 		boolean annualFirst = !isQuarterQuestion(query);
 		String all = allTerms(groups, phrases);
 
 		List<RetrievedChunk> results = new ArrayList<>();
 		Set<Long> seen = new HashSet<>();
 		if (boost.figureRowRegex() != null) {
-			List<List<String>> figureGroups = withoutChangeWords(groups);
+			List<List<String>> figureGroups = figureGroups(groups);
 			for (RetrievedChunk r : run(allTerms(figureGroups, phrases), "figure", figureGroups, boost,
 					Math.min(FIGURE_RESULTS, capped), f, true, annualFirst)) {
 				if (seen.add(r.chunkId())) {
@@ -156,11 +217,12 @@ public class PostgresFullTextRetriever implements Retriever {
 
 	}
 
-	static Boost boost(String query, List<List<String>> groups) {
+	static Boost boost(String query, List<List<String>> groups, boolean segmentQuestion, String segmentChunk) {
 		if (!isNumberQuestion(query)) {
 			return Boost.NONE;
 		}
-		return new Boost(NUMBER_BOOST, figureRowRegex(groups), isQuarterQuestion(query) ? "10-Q" : "10-K");
+		return new Boost(numberBoost(segmentQuestion, segmentChunk), figureRowRegex(groups),
+				isQuarterQuestion(query) ? "10-Q" : "10-K");
 	}
 
 	/** Mentions a quarter, three/six/nine months, Q1-Q4 or the (latest) quarterly report. */
@@ -180,8 +242,7 @@ public class PostgresFullTextRetriever implements Retriever {
 			if (YEAR.matcher(head).matches()) {
 				year = year == null ? head : year;
 			}
-			else if (!NOT_A_MEASURE.contains(head.toLowerCase(java.util.Locale.ROOT)) && !isChangeWord(head)
-					&& head.chars().noneMatch(Character::isDigit)) {
+			else if (isMeasureWord(head)) {
 				measure.add("(" + g.stream().map(PostgresFullTextRetriever::wordsRegex).collect(Collectors.joining("|"))
 						+ ")");
 			}
@@ -190,9 +251,29 @@ public class PostgresFullTextRetriever implements Retriever {
 			return null;
 		}
 		String column = year == null ? "[^\\n|]*" : "[^\\n|]*\\m" + year + "\\M[^\\n|]*";
-		// "(a)" or "(1)" after a row label is a footnote mark: "Total assets(a) | 2025 | $4,424,900"
-		return "(^|\\n)\\s*(total\\s+)?" + String.join("\\s+", measure) + "(\\s*\\([a-z0-9]\\))*\\s*\\|" + column
-				+ "\\|\\s*\\$?\\s*\\(?[0-9]";
+		// A qualifier before the label ("Total", "Long-term"); "and"/"of" or an apostrophe between words ("Cash and cash
+		// equivalents", "shareholders' equity"); after it, footnote marks or a parenthetical: "Total assets(a)",
+		// "Deposits (included $20,930 and $33,768 at fair value) | 2025 | $2,559,320".
+		return "(^|\\n)\\s*(total\\s+|long-term\\s+|short-term\\s+|term\\s+)?" + String.join(WORD_GAP, measure)
+				+ "['’]?(\\s*\\([^)|\\n]*\\))*\\s*\\|" + column + "\\|\\s*\\$?\\s*\\(?[0-9]";
+	}
+
+	/** Between two measure words: an optional apostrophe, then "and", "of", "the", "for" or "in" may stand between. */
+	private static final String WORD_GAP = "['’]?\\s+((and|of|the|for|in)\\s+)?";
+
+	/** A measure word: not a number word, date word, change word or "total" (the optional qualifier). */
+	private static boolean isMeasureWord(String head) {
+		String w = head.toLowerCase(java.util.Locale.ROOT);
+		return !NOT_A_MEASURE.contains(w) && !isChangeWord(head) && !w.equals("total")
+				&& head.chars().noneMatch(Character::isDigit);
+	}
+
+	/** The figure query's terms: measure words and years only, so "end" or "December" can't exclude a table. */
+	static List<List<String>> figureGroups(List<List<String>> groups) {
+		List<List<String>> kept = groups.stream()
+			.filter(g -> YEAR.matcher(g.get(0)).matches() || isMeasureWord(g.get(0)))
+			.toList();
+		return kept.isEmpty() ? withoutChangeWords(groups) : kept;
 	}
 
 	static List<List<String>> withoutChangeWords(List<List<String>> groups) {
@@ -210,7 +291,7 @@ public class PostgresFullTextRetriever implements Retriever {
 			.map(w -> w.replaceAll("[^\\p{L}\\p{N}&-]", ""))
 			.filter(w -> !w.isEmpty())
 			.map(w -> (w.endsWith("s") && w.length() > 3 ? w.substring(0, w.length() - 1) : w) + "s?")
-			.collect(Collectors.joining("\\s+"));
+			.collect(Collectors.joining(WORD_GAP));
 	}
 
 	/**
@@ -260,7 +341,7 @@ public class PostgresFullTextRetriever implements Retriever {
 				.append("))\n");
 		}
 		if (figureRows) {
-			sql.append("ORDER BY (upper(s.doc_type) = ?) DESC, ").append(NUMBER_BOOST).append(" DESC, score DESC, c.id\nLIMIT ?");
+			sql.append("ORDER BY (upper(s.doc_type) = ?) DESC, ").append(boost.sql()).append(" DESC, score DESC, c.id\nLIMIT ?");
 			args.add(boost.preferredForm());
 		}
 		else {

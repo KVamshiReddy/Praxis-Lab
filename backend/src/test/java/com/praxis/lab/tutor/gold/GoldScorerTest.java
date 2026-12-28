@@ -36,6 +36,16 @@ class GoldScorerTest {
 	static final RetrievedChunk SEGMENT_NOTE = new RetrievedChunk(5, 5, 9, "Procter & Gamble Co.", "P&G 10-K",
 			"Item 8 Financial Statements", "Procter & Gamble Co. | 10-K | FY ended 2026-06-30 | Item 8 Financial Statements | Note 2 Segment Information",
 			null, 1, 0.5, "Five reportable segments.", "all");
+	/** Figures for the math questions, which must show their calculation from passage numbers. */
+	static final RetrievedChunk FIGURES = chunk(7, "10-K", "FY ended 2026", "Item 8 Financial Statements", """
+			Total net sales | 2026 | 478,834
+			Total net sales | 2025 | 416,161
+			Total revenue | 2026 | 331,839
+			Total revenue | 2025 | 281,724
+			Net income | Microsoft 2026 | 133,749
+			Net income | Apple 2026 | 132,175
+			Total revenues | 2026 | 713,163
+			Total revenues | 2025 | 680,985""");
 	static final RetrievedChunk QUARTER = chunk(3, "10-Q", "Q3 FY2026 ended 2026-06-27", "Part I Item 1 Financial Statements",
 			"Total net sales | Three Months Ended June 27, 2026 | 109,417");
 
@@ -146,9 +156,10 @@ class GoldScorerTest {
 	void mathNeedsTheDifference() {
 		GoldQuestion math = q(Type.MATH, "How much did Apple's net sales grow from 2025 to 2026?",
 				Map.of("number", "62,673", "form", "10-K"));
-		assertThat(run(math, "Net sales grew by $62,673 million, from $416,161 million to $478,834 million [1].", STATEMENT)
-			.verdict()).isEqualTo(Verdict.PASS);
-		assertThat(run(math, "Net sales grew about 15% [1].", STATEMENT).detail()).isEqualTo("answer does not contain 62,673");
+		assertThat(run(math, "Net sales grew by $62,673 million: 478,834 - 416,161 = 62,673 [1].", FIGURES).verdict())
+			.isEqualTo(Verdict.PASS);
+		assertThat(run(math, "Net sales grew about 15.1%: (478,834 - 416,161) / 416,161 * 100 = 15.1% [1].", FIGURES)
+			.detail()).isEqualTo("answer does not contain 62,673");
 	}
 
 	@Test
@@ -221,14 +232,18 @@ class GoldScorerTest {
 	@Test
 	void mathAcceptsNumberAlternativesAndChecksTheNamedCompany() {
 		GoldQuestion pct = q(Type.MATH, "By what percent did revenue grow?", Map.of("number", "17.8|17.79", "form", "10-K"));
-		assertThat(run(pct, "Revenue grew 17.79% [1].", STATEMENT).verdict()).isEqualTo(Verdict.PASS);
-		assertThat(run(pct, "Revenue grew about 19% [1].", STATEMENT).detail()).isEqualTo("answer does not contain 17.8 or 17.79");
+		assertThat(run(pct, "Revenue grew 17.79%: (331,839 - 281,724) / 281,724 * 100 = 17.79% [1].", FIGURES).verdict())
+			.isEqualTo(Verdict.PASS);
+		// A wrong percent with its calculation shown never reaches the scorer as an answer.
+		assertThat(run(pct, "Revenue grew about 19%: (331,839 - 281,724) / 281,724 * 100 = 19% [1].", FIGURES).detail())
+			.isEqualTo("status ABSTAINED (WRONG_ARITHMETIC), expected ANSWERED");
 
 		GoldQuestion compare = q(Type.MATH, "Compare Apple's and Microsoft's net income for fiscal 2026.",
 				Map.of("number", "1,574", "form", "10-K", "text", "Microsoft"));
-		assertThat(run(compare, "Microsoft's net income was higher by $1,574 million [1].", STATEMENT).verdict())
-			.isEqualTo(Verdict.PASS);
-		assertThat(run(compare, "Apple's net income was higher by $1,574 million [1].", STATEMENT).detail())
+		assertThat(run(compare, "Microsoft's net income was higher by $1,574 million: 133,749 - 132,175 = 1,574 [1].",
+				FIGURES).verdict()).isEqualTo(Verdict.PASS);
+		assertThat(run(compare, "Apple's net income was higher by $1,574 million: 133,749 - 132,175 = 1,574 [1].", FIGURES)
+			.detail())
 			.isEqualTo("answer does not name Microsoft");
 	}
 
@@ -250,12 +265,14 @@ class GoldScorerTest {
 	void percentMatchesWhenTheExpectedValueRoundsToTheStatedWholeNumber() {
 		GoldQuestion pct = q(Type.MATH, "By what percent did Microsoft's total revenue grow?",
 				Map.of("number", "17.8|17.79", "unit", "percent", "form", "10-K"));
-		assertThat(run(pct, "Microsoft's total revenue grew 18% from fiscal 2025 to fiscal 2026 [1].", STATEMENT).detail())
-			.isEqualTo("contains 18% (17.8% rounded), cites a 10-K");
+		assertThat(run(pct, "Microsoft's total revenue grew 18% from fiscal 2025 to fiscal 2026: (331,839 - 281,724) / "
+				+ "281,724 * 100 = 18% [1].", FIGURES).detail()).isEqualTo("contains 18% (17.8% rounded), cites a 10-K");
 		GoldQuestion wmt = q(Type.MATH, "By what percent did Walmart's total revenues grow?",
 				Map.of("number", "4.7|4.73", "unit", "percent", "form", "10-K"));
-		assertThat(run(wmt, "Walmart's total revenues grew 4.4% in fiscal 2026 [1].", STATEMENT).verdict()).isEqualTo(Verdict.FAIL);
-		assertThat(run(wmt, "Walmart's total revenues grew 5% in fiscal 2026 [1].", STATEMENT).verdict()).isEqualTo(Verdict.PASS);
+		assertThat(run(wmt, "Walmart's total revenues grew 4.4% in fiscal 2026: (713,163 - 680,985) / 680,985 * 100 = 4.4% "
+				+ "[1].", FIGURES).verdict()).isEqualTo(Verdict.FAIL);
+		assertThat(run(wmt, "Walmart's total revenues grew 5% in fiscal 2026: (713,163 - 680,985) / 680,985 * 100 = 5% [1].",
+				FIGURES).verdict()).isEqualTo(Verdict.PASS);
 		// Not for non-percent questions: 62,673 is not "62,700" rounded.
 		assertThat(GoldScorer.roundedPercent("grew 4.0%", "4.7")).isNull();
 	}
@@ -284,6 +301,21 @@ class GoldScorerTest {
 		assertThat(GoldRunner.parseIds(null)).isEmpty();
 		assertThat(GoldRunner.parseIds("18")).containsExactly(18);
 		assertThat(GoldRunner.parseIds(" 18, 33 ")).containsExactlyInAnyOrder(18, 33);
+	}
+
+	@Test
+	void billionsAndTrillionsMatchAtThePrecisionShown() {
+		assertThat(GoldScorer.scaledMatch("$8.2 billion [2]", "8,204")).isEqualTo("8.2 billion (8,204 million at the precision shown)");
+		assertThat(GoldScorer.scaledMatch("about $2.56 trillion", "2,559,320")).startsWith("2.56 trillion");
+		assertThat(GoldScorer.scaledMatch("$8.20 billion", "8,204")).isNotNull();
+		assertThat(GoldScorer.scaledMatch("$8.3 billion", "8,204")).isNull();
+		// One significant digit is too coarse.
+		assertThat(GoldScorer.scaledMatch("$8 billion", "8,204")).isNull();
+
+		GoldQuestion fhc = q(Type.FIGURE, "What were net sales of P&G's Fabric & Home Care segment?",
+				Map.of("number", "8,204", "unit", "million", "form", "10-K"));
+		assertThat(run(fhc, "P&G's Fabric & Home Care net sales were $8.2 billion in the quarter [1].", STATEMENT).verdict())
+			.isEqualTo(Verdict.PASS);
 	}
 
 }

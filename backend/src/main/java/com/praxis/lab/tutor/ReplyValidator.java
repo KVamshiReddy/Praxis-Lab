@@ -27,6 +27,17 @@ public final class ReplyValidator {
 	private ReplyValidator() {
 	}
 
+	/** Words in the reply with citations left out; a word has at least one letter or digit. */
+	public static int wordCount(String reply) {
+		if (reply == null) {
+			return 0;
+		}
+		String text = CITATION.matcher(reply).replaceAll(" ").strip();
+		return (int) java.util.Arrays.stream(text.split("\\s+"))
+			.filter(w -> w.chars().anyMatch(Character::isLetterOrDigit))
+			.count();
+	}
+
 	public static Result validate(String reply, int passageCount) {
 		if (reply == null || reply.isBlank()) {
 			return new Result(Problem.EMPTY, Set.of());

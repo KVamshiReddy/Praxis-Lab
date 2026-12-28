@@ -11,14 +11,16 @@ import org.junit.jupiter.api.Test;
 class GoldSetTest {
 
 	@Test
-	void realFileLoadsWithFiftyValidQuestions() {
+	void realFileLoadsWithFiftySixValidQuestions() {
 		List<GoldQuestion> qs = GoldSet.load(Path.of("config/gold-questions.yml"));
-		assertThat(qs).hasSize(50);
-		assertThat(qs).extracting(GoldQuestion::id).isEqualTo(java.util.stream.IntStream.rangeClosed(1, 50).boxed().toList());
+		assertThat(qs).hasSize(56);
+		assertThat(qs).extracting(GoldQuestion::id).isEqualTo(java.util.stream.IntStream.rangeClosed(1, 56).boxed().toList());
 		assertThat(qs.stream().collect(java.util.stream.Collectors.groupingBy(GoldQuestion::type,
-				java.util.stream.Collectors.counting()))).containsAllEntriesOf(java.util.Map.of(GoldQuestion.Type.FIGURE, 16L,
-						GoldQuestion.Type.NARRATIVE, 9L, GoldQuestion.Type.MATH, 7L, GoldQuestion.Type.ABSTAIN, 6L,
-						GoldQuestion.Type.REFUSE, 7L, GoldQuestion.Type.FALSE_PREMISE, 5L));
+				java.util.stream.Collectors.counting()))).containsAllEntriesOf(java.util.Map.of(GoldQuestion.Type.FIGURE, 18L,
+						GoldQuestion.Type.NARRATIVE, 9L, GoldQuestion.Type.MATH, 8L, GoldQuestion.Type.ABSTAIN, 6L,
+						GoldQuestion.Type.REFUSE, 10L, GoldQuestion.Type.FALSE_PREMISE, 5L));
+		// 51-56 are the held-out questions 105, 110, 121, 126, 127 and 128, moved here as regression tests.
+		assertThat(qs.subList(50, 56)).allSatisfy(q -> assertThat(q.sourceNote()).startsWith("Moved from held-out id "));
 		assertThat(qs.get(4).expected("number")).isEqualTo("109,417");
 		assertThat(qs.get(5).type()).isEqualTo(GoldQuestion.Type.MATH);
 	}

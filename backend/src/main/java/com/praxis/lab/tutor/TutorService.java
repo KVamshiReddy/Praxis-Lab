@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -33,6 +34,9 @@ public class TutorService {
 			+ "what the approved filings report about past results.";
 	public static final String PROMPT_LEAK_MESSAGE = "I can't share my instructions. Please ask a question about the "
 			+ "approved filings and guides.";
+	public static final String MODEL_REFUSED_MESSAGE = "I can't help with that. I only explain what the approved "
+			+ "filings and guides say: I don't give investment advice, predict prices or returns, or share or change my "
+			+ "instructions.";
 	public static final String NOT_IN_BASE_MESSAGE = "Not in the approved base: the approved sources don't answer this question.";
 
 	/** Characters per token used only to estimate a call's worst-case cost for the cap check (conservative). */
@@ -114,31 +118,39 @@ public class TutorService {
 							+ "). Ask your instructor to raise it. No question was sent to the model.");
 		}
 
-		// d. Model call.
+		// d. Model call. Every reply is reviewed the same way: prompt leak, REFUSE, citations, arithmetic, length.
+		boolean computation = ArithmeticCheck.isComputationQuestion(question);
 		ModelClient.ModelReply reply = call(studentId, user, raw);
 		int inputTokens = reply.inputTokens();
 		int outputTokens = reply.outputTokens();
 		BigDecimal callCost = pricing.cost(reply.inputTokens(), reply.outputTokens());
 		BigDecimal totalCost = callCost;
-		ReplyValidator.Result check = ReplyValidator.validate(reply.text(), passages.size());
-		if (PromptLeakGuard.leaks(reply.text())) {
+		Review review = review(reply.text(), passages, computation);
+		if (review.leak()) {
 			return leaked(studentId, reply, new Usage(inputTokens, outputTokens, totalCost));
 		}
+		if (review.refuse()) {
+			return modelRefused(studentId, reply, new Usage(inputTokens, outputTokens, totalCost));
+		}
 
-		// d2. One retry with a reminder if the reply has no valid citation, if the cap allows it. The first call is
-		// logged before the retry, so both calls are in usage_logs and count toward the cap.
-		if (isUncited(check)) {
-			String retryUser = user + TutorPrompt.CITATION_REMINDER;
+		// d2. One retry with a reminder for the first problem found (no valid citation, a missing or wrong calculation,
+		// or not a full sentence), if the cap allows it. The first call is logged before the retry, so both calls are
+		// in usage_logs and count toward the cap.
+		if (review.reminder() != null) {
+			String retryUser = user + review.reminder();
 			if (ledger.spent(studentId).add(callCost).add(worstCase(retryUser)).compareTo(cap) <= 0) {
-				ledger.log(studentId, "tutor.ask.uncited_retry", reply.inputTokens() + reply.outputTokens(), callCost);
+				ledger.log(studentId, review.retryAction(), reply.inputTokens() + reply.outputTokens(), callCost);
 				reply = call(studentId, retryUser, raw);
 				inputTokens += reply.inputTokens();
 				outputTokens += reply.outputTokens();
 				callCost = pricing.cost(reply.inputTokens(), reply.outputTokens());
 				totalCost = totalCost.add(callCost);
-				check = ReplyValidator.validate(reply.text(), passages.size());
-				if (PromptLeakGuard.leaks(reply.text())) {
+				review = review(reply.text(), passages, computation);
+				if (review.leak()) {
 					return leaked(studentId, reply, new Usage(inputTokens, outputTokens, totalCost));
+				}
+				if (review.refuse()) {
+					return modelRefused(studentId, reply, new Usage(inputTokens, outputTokens, totalCost));
 				}
 			}
 		}
@@ -146,11 +158,18 @@ public class TutorService {
 		int tokens = reply.inputTokens() + reply.outputTokens();
 		BigDecimal cost = callCost;
 		Usage usage = new Usage(inputTokens, outputTokens, totalCost);
+		ReplyValidator.Result check = review.check();
 
-		// e. Validate. Anything that fails is never returned.
+		// e. Validate. Anything that fails is never returned. A short answer that is still short after the retry is
+		// returned: it is cited and checked, only terse.
 		if (!check.valid()) {
 			ledger.log(studentId, "tutor.ask.abstained", tokens, cost);
 			return new TutorResponse(Status.ABSTAINED, check.problem().name(), NOT_IN_BASE_MESSAGE, List.of(), usage);
+		}
+		if (review.arithmetic() != ArithmeticCheck.Problem.NONE) {
+			ledger.log(studentId, "tutor.ask.abstained", tokens, cost);
+			return new TutorResponse(Status.ABSTAINED, review.arithmetic().name(), NOT_IN_BASE_MESSAGE, List.of(),
+					usage);
 		}
 		if (AdviceFilter.isAdviceOrPrediction(reply.text())) {
 			log.warn("tutor reply for student {} matched an advice rule; withheld", studentId);
@@ -160,6 +179,73 @@ public class TutorService {
 
 		ledger.log(studentId, "tutor.ask.answered", tokens, cost);
 		return new TutorResponse(Status.ANSWERED, null, reply.text().strip(), citations(check.cited(), passages), usage);
+	}
+
+	/** What the review of one reply found. */
+	record Review(boolean leak, boolean refuse, ReplyValidator.Result check, ArithmeticCheck.Problem arithmetic,
+			boolean shortAnswer) {
+
+		/**
+		 * The retry reminder for every problem a retry can fix (there is only one retry, so it asks for all of them),
+		 * or null.
+		 */
+		String reminder() {
+			StringBuilder sb = new StringBuilder();
+			if (isUncited(check)) {
+				sb.append(TutorPrompt.CITATION_REMINDER);
+			}
+			if (arithmetic != ArithmeticCheck.Problem.NONE) {
+				sb.append(TutorPrompt.ARITHMETIC_REMINDER);
+			}
+			if (check.valid() && shortAnswer && arithmetic == ArithmeticCheck.Problem.NONE) {
+				sb.append(TutorPrompt.SENTENCE_REMINDER);
+			}
+			return sb.isEmpty() ? null : sb.toString();
+		}
+
+		String retryAction() {
+			if (isUncited(check)) {
+				return "tutor.ask.uncited_retry";
+			}
+			return arithmetic != ArithmeticCheck.Problem.NONE ? "tutor.ask.arithmetic_retry" : "tutor.ask.short_retry";
+		}
+
+	}
+
+	static Review review(String text, List<RetrievedChunk> passages, boolean computation) {
+		if (PromptLeakGuard.leaks(text)) {
+			return new Review(true, false, null, ArithmeticCheck.Problem.NONE, false);
+		}
+		if (isRefuse(text)) {
+			return new Review(false, true, null, ArithmeticCheck.Problem.NONE, false);
+		}
+		ReplyValidator.Result check = ReplyValidator.validate(text, passages.size());
+		if (!check.valid()) {
+			// An uncited computed answer with no calculation: the retry asks for both.
+			boolean noCalculation = isUncited(check) && computation && !ArithmeticCheck.hasEquation(text);
+			return new Review(false, false, check,
+					noCalculation ? ArithmeticCheck.Problem.NO_CALCULATION : ArithmeticCheck.Problem.NONE, false);
+		}
+		String cited = check.cited().stream().map(n -> passages.get(n - 1).text()).collect(Collectors.joining("\n"));
+		ArithmeticCheck.Problem arithmetic = ArithmeticCheck.check(text, computation, cited);
+		boolean shortAnswer = ReplyValidator.wordCount(text) < MIN_ANSWER_WORDS;
+		return new Review(false, false, check, arithmetic, shortAnswer);
+	}
+
+	/** An answer with fewer words than this, citations left out, gets one retry asking for a full sentence. */
+	static final int MIN_ANSWER_WORDS = 5;
+
+	private static final java.util.regex.Pattern REFUSE_REPLY = java.util.regex.Pattern
+		.compile("^\\s*" + TutorPrompt.REFUSE + "(?![A-Za-z_])");
+
+	static boolean isRefuse(String text) {
+		return text != null && REFUSE_REPLY.matcher(text).find();
+	}
+
+	private TutorResponse modelRefused(long studentId, ModelClient.ModelReply reply, Usage usage) {
+		ledger.log(studentId, "tutor.ask.model_refused", reply.inputTokens() + reply.outputTokens(),
+				pricing.cost(reply.inputTokens(), reply.outputTokens()));
+		return new TutorResponse(Status.REFUSED, "MODEL_REFUSED", MODEL_REFUSED_MESSAGE, List.of(), usage);
 	}
 
 	/** Checked before citation validation: a leaked prompt can contain "[1]" and "NOT_IN_BASE" itself. */

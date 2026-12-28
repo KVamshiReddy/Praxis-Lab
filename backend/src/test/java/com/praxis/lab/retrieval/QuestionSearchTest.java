@@ -75,4 +75,15 @@ class QuestionSearchTest {
 		assertThatThrownBy(() -> search.search("x", List.of(), "8-K", 8)).hasMessageContaining("10-K or 10-Q");
 	}
 
+	@Test
+	void aQuestionAcrossAllCompaniesIsSearchedOncePerCompany() {
+		QuestionSearch.Result r = search.search(
+				"Which of the five companies had the highest total revenue in its latest fiscal year?", List.of(), null, 6);
+
+		assertThat(r.companies()).containsExactly("Apple", "Microsoft", "JPMorgan Chase", "Walmart", "Procter & Gamble");
+		assertThat(retriever.calls).hasSize(5).allSatisfy(c -> assertThat(c.limit()).isEqualTo(1));
+		assertThat(QuestionSearch.ALL_COMPANIES.matcher("How does each company describe competition?").find()).isTrue();
+		assertThat(QuestionSearch.ALL_COMPANIES.matcher("What does the Company say about competition?").find()).isFalse();
+	}
+
 }

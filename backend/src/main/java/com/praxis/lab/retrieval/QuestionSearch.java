@@ -19,6 +19,15 @@ public class QuestionSearch {
 	private final Retriever retriever;
 	private final CompanyResolver resolver;
 
+	/**
+	 * A question across all companies without naming them ("Which of the five companies had the highest ..."):
+	 * searched once per company, like a question that names several, so every company's figure is in the passages.
+	 */
+	static final java.util.regex.Pattern ALL_COMPANIES = java.util.regex.Pattern.compile(
+			"(?i)\\b(which|what)\\s+(one\\s+)?(of\\s+(the|these|those)\\s+)?(\\w+\\s+)?compan(y|ies)\\b"
+					+ "|\\b(all|each|every)\\s+(of\\s+the\\s+)?(\\w+\\s+)?compan(y|ies)\\b"
+					+ "|\\bacross\\s+(the\\s+)?(\\w+\\s+)?companies\\b");
+
 	public QuestionSearch(Retriever retriever, CompanyResolver resolver) {
 		this.retriever = retriever;
 		this.resolver = resolver;
@@ -40,6 +49,9 @@ public class QuestionSearch {
 		}
 		else {
 			companies.addAll(resolution.companies());
+		}
+		if (companies.isEmpty() && ALL_COMPANIES.matcher(question).find()) {
+			companies.addAll(resolver.all());
 		}
 		String text = resolution.searchText();
 		int capped = Math.max(1, Math.min(limit, Retriever.MAX_LIMIT));

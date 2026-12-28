@@ -120,4 +120,35 @@ class NumberSearchTests {
 		assertThat(segment).isGreaterThan(0);
 	}
 
+	private List<RetrievedChunk> top(String question) {
+		return questionSearch.search(question, List.of(), null, 6).groups().get(0).results();
+	}
+
+	/** Gold Q51: the balance sheet's deposits, not a segment's (Asset & Wealth Management, $257,316). */
+	@org.junit.jupiter.api.Test
+	void companyDepositsComeFromTheBalanceSheetNotASegmentTable() {
+		List<RetrievedChunk> results = top("What were JPMorgan's total deposits at the end of 2025?");
+		assertThat(results.get(0).match()).isEqualTo("figure");
+		assertThat(results.get(0).text()).contains("| 2025 | $2,559,320");
+		int segment = java.util.stream.IntStream.range(0, results.size())
+			.filter(i -> results.get(i).text().contains("257,316")).findFirst().orElse(results.size());
+		assertThat(segment).isGreaterThan(1);
+	}
+
+	/** A balance sheet measure with no segment named: the consolidated balance sheet first. */
+	@org.junit.jupiter.api.Test
+	void companyTotalAssetsComeFromTheBalanceSheet() {
+		RetrievedChunk first = top("What were Apple's total assets at September 26, 2026?").get(0);
+		assertThat(first.text()).contains("Total assets | September 26, 2026 | $404,548");
+		assertThat(first.contextHeader()).contains("Item 8 Financial Statements");
+	}
+
+	/** A question that names a segment gets the segment table first. */
+	@org.junit.jupiter.api.Test
+	void segmentQuestionGetsTheSegmentTableFirst() {
+		RetrievedChunk first = top("What were net sales of Apple's Europe segment in fiscal 2026?").get(0);
+		assertThat(first.contextHeader() + "\n" + first.text()).containsIgnoringCase("segment");
+		assertThat(first.text()).contains("Europe");
+	}
+
 }

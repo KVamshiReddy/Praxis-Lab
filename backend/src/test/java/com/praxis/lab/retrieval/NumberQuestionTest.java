@@ -90,4 +90,63 @@ class NumberQuestionTest {
 		assertThat(regex).doesNotContainIgnoringCase("december");
 	}
 
+	private static Pattern javaPattern(String postgresRegex) {
+		return Pattern.compile(postgresRegex.replace("\\m", "\\b").replace("\\M", "\\b"), Pattern.CASE_INSENSITIVE);
+	}
+
+	@Test
+	void balanceSheetRowsWithParentheticalsAndJoiningWordsMatch() {
+		Pattern deposits = javaPattern(PostgresFullTextRetriever.figureRowRegex(
+				List.of(List.of("total"), List.of("deposits"), List.of("end"), List.of("2025"))));
+		assertThat(deposits.matcher("x\nDeposits (included $20,930 and $33,768 at fair value) | 2025 | $2,559,320").find())
+			.isTrue();
+		assertThat(deposits.matcher("x\nDeposits with banks | 2025 | 321,596").find()).isFalse();
+
+		Pattern cash = javaPattern(PostgresFullTextRetriever.figureRowRegex(
+				List.of(List.of("cash"), List.of("cash"), List.of("equivalents"), List.of("2026"))));
+		assertThat(cash.matcher("x\nCash and cash equivalents | September 26, 2026 | $36,305").find()).isTrue();
+
+		Pattern equity = javaPattern(PostgresFullTextRetriever.figureRowRegex(List.of(List.of("total"),
+				List.of("equity", "shareholders equity", "stockholders equity"), List.of("2026"))));
+		assertThat(equity.matcher("x\nTotal shareholders’ equity | September 26, 2026 | 112,093").find()).isTrue();
+		assertThat(equity.matcher("x\nTotal stockholders' equity | 2026 | 362,438").find()).isTrue();
+
+		Pattern debt = javaPattern(PostgresFullTextRetriever.figureRowRegex(List.of(List.of("debt"), List.of("2026"))));
+		assertThat(debt.matcher("x\nLong-term debt | 2026 | 40,152").find()).isTrue();
+	}
+
+	@Test
+	void figureQueryTermsAreMeasureWordsAndYearsOnly() {
+		assertThat(PostgresFullTextRetriever.figureGroups(List.of(List.of("total"), List.of("deposits"), List.of("end"),
+				List.of("2025"), List.of("change", "increase")))).containsExactly(List.of("deposits"), List.of("2025"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "What are Apple's total liabilities?", "How much cash does Walmart have?",
+			"What is JPMorgan's long-term debt?", "What are Apple's deposits?" })
+	void balanceSheetMeasuresAreNumberQuestions(String q) {
+		assertThat(PostgresFullTextRetriever.isNumberQuestion(q)).as(q).isTrue();
+	}
+
+	@Test
+	void segmentQuestionsNameASegmentOrSaySegment() {
+		Pattern p = PostgresFullTextRetriever.segmentQuestionPattern(List.of("Americas", "Walmart U.S.", "Sam's Club"));
+		assertThat(p.matcher("Apple Americas net sales 2026").find()).isTrue();
+		assertThat(p.matcher("net sales of the Walmart U.S. segment").find()).isTrue();
+		assertThat(p.matcher("Sam's Club operating income").find()).isTrue();
+		assertThat(p.matcher("Which segment grew fastest?").find()).isTrue();
+		assertThat(p.matcher("Walmart total revenues fiscal 2026").find()).isFalse();
+		assertThat(p.matcher("JPMorgan total deposits 2025").find()).isFalse();
+	}
+
+	@Test
+	void segmentChunkSqlEscapesRegexCharactersAndQuotes() {
+		String sql = PostgresFullTextRetriever.segmentChunkSql(List.of("Walmart U.S.", "Sam's Club", "Fabric & Home Care"));
+		assertThat(sql).contains("Walmart U\\.S\\.").contains("Sam.s Club").contains("Fabric & Home Care");
+		assertThat(sql.chars().filter(c -> c == '\'').count() % 2).isZero();
+		// Segment chunks rank last for company questions and first for segment questions.
+		assertThat(PostgresFullTextRetriever.numberBoost(false, sql)).contains(sql + " THEN 0.5");
+		assertThat(PostgresFullTextRetriever.numberBoost(true, sql)).contains(sql + " THEN 4.0");
+	}
+
 }

@@ -14,7 +14,8 @@ import java.util.Set;
 public final class PromptLeakGuard {
 
 	static final int RUN = 8;
-	private static final Set<String> RUNS = runs(rulesPart(TutorPrompt.SYSTEM) + "\n" + TutorPrompt.CITATION_REMINDER);
+	private static final Set<String> RUNS = runs(rulesPart(TutorPrompt.SYSTEM) + "\n" + TutorPrompt.CITATION_REMINDER
+			+ "\n" + TutorPrompt.ARITHMETIC_REMINDER + "\n" + TutorPrompt.SENTENCE_REMINDER);
 
 	private PromptLeakGuard() {
 	}

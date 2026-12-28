@@ -2,22 +2,31 @@
 # registry-name must equal "Company or publisher" in docs/source-registry.md.
 # Aliases match whole words. Aliases with no lowercase letters (tickers, P&G) match case-sensitively,
 # so "PG" does not match "pg" inside other text; names match case-insensitively.
+# segments: the company's reportable segments (and short names). A number question that names one ranks segment
+# tables first; one that names none ranks the consolidated statements first (PostgresFullTextRetriever).
 companies:
   - name: Apple
     registry-name: Apple Inc.
     aliases: [Apple, AAPL]
+    segments: [Americas, Europe, Greater China, Japan, Rest of Asia Pacific]
   - name: Microsoft
     registry-name: Microsoft Corporation
     aliases: [Microsoft, MSFT]
+    segments: [Productivity and Business Processes, Intelligent Cloud, More Personal Computing, Agents and Infra,
+      Devices and Consumer]
   - name: JPMorgan Chase
     registry-name: JPMorgan Chase & Co.
     aliases: [JPMorgan Chase, JPMorgan, JP Morgan, JPM, Chase]
+    segments: [Consumer & Community Banking, Commercial & Investment Bank, Asset & Wealth Management, Asset Management,
+      Wealth Management, CCB, CIB, AWM]
   - name: Walmart
     registry-name: Walmart Inc.
     aliases: [Walmart, WMT]
+    segments: [Walmart U.S., Walmart International, Sam's Club U.S., Sam's Club]
   - name: Procter & Gamble
     registry-name: Procter & Gamble Co.
     aliases: [Procter & Gamble, Procter and Gamble, P&G, PG]
+    segments: [Beauty, Grooming, Health Care, Fabric & Home Care, Baby, Feminine & Family Care]
 
 # Dropped from the search text of a question that names companies, e.g. "Compare Apple and Microsoft risk factors".
 # Full-text search requires every word to match, so these words would otherwise exclude every passage.

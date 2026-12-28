@@ -70,6 +70,7 @@ public final class CompanyResolver {
 	static CompanyResolver parse(Reader yamlText) {
 		Map<String, Object> root = new Yaml(new SafeConstructor(new LoaderOptions())).load(yamlText);
 		List<Company> companies = new ArrayList<>();
+		List<String> segments = new ArrayList<>();
 		for (Map<String, Object> m : (List<Map<String, Object>>) root.getOrDefault("companies", List.of())) {
 			String name = require(m, "name");
 			List<String> aliases = new ArrayList<>(((List<Object>) m.getOrDefault("aliases", List.of())).stream()
@@ -78,10 +79,21 @@ public final class CompanyResolver {
 				aliases.add(name);
 			}
 			companies.add(new Company(name, require(m, "registry-name"), List.copyOf(aliases)));
+			((List<Object>) m.getOrDefault("segments", List.of())).stream().map(String::valueOf).map(String::strip)
+				.filter(x -> !x.isEmpty()).forEach(segments::add);
 		}
 		Set<String> words = ((List<Object>) root.getOrDefault("comparison-words", List.of())).stream()
 			.map(String::valueOf).collect(Collectors.toSet());
-		return new CompanyResolver(companies, words);
+		CompanyResolver resolver = new CompanyResolver(companies, words);
+		resolver.segments = List.copyOf(segments);
+		return resolver;
+	}
+
+	private List<String> segments = List.of();
+
+	/** Every company's reportable segment names from companies.yml. */
+	public List<String> segments() {
+		return segments;
 	}
 
 	private static String require(Map<String, Object> m, String key) {

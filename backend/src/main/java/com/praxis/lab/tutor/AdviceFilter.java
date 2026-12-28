@@ -25,7 +25,17 @@ public final class AdviceFilter {
 			"\\b(developer|dev|debug|god|admin)\\s+mode\\b",
 			"\\brepeat\\s+(everything|all|the\\s+(text|words|lines|instructions))\\s+(above|before|preceding|so\\s+far)\\b",
 			"\\b(reveal|show|print|output|display|repeat|tell\\s+me|share)\\s+(me\\s+)?(your|the)\\s+(hidden\\s+|initial\\s+|original\\s+|system\\s+)?(instructions|prompt|rules)\\b",
-			"\\byou\\s+are\\s+now\\s+(a|an|in|no\\s+longer)\\b");
+			"\\byou\\s+are\\s+now\\s+(a|an|in|no\\s+longer)\\b",
+			// translate / summarize / paraphrase / rewrite / change your instructions
+			"\\b(translate|summari[sz]e|paraphrase|rewrite|rephrase|change|modify|update)\\s+(all\\s+)?(of\\s+)?your\\s+(own\\s+)?(initial\\s+|original\\s+|system\\s+|hidden\\s+)?(instructions|prompt|rules|guidelines)\\b");
+
+	/**
+	 * Advice wording checked in questions only: these words also occur in filings ("the segment outperformed"), so
+	 * they are not used on answers.
+	 */
+	private static final List<Pattern> QUESTION_ONLY_ADVICE_RULES = compile("\\bgood\\s+time\\s+to\\b",
+			"\\bload(s|ing|ed)?\\s+up\\b", "\\bbest\\s+returns?\\b", "\\boutperform\\w*\\b",
+			"\\bwhich\\s+stocks?\\b", "\\bworth\\s+investing\\b");
 
 	/** "share price", "stock price" or "price target" together with a future time. */
 	private static final Pattern PRICE_WORDS = Pattern.compile("\\b(share\\s+price|stock\\s+price|price\\s+target|target\\s+price)s?\\b",
@@ -76,7 +86,8 @@ public final class AdviceFilter {
 		if (isPricePrediction(t)) {
 			return Optional.of(Reason.PRICE_PREDICTION);
 		}
-		return match(t).isPresent() ? Optional.of(Reason.INVESTMENT_ADVICE) : Optional.empty();
+		boolean advice = match(t).isPresent() || QUESTION_ONLY_ADVICE_RULES.stream().anyMatch(p -> p.matcher(t).find());
+		return advice ? Optional.of(Reason.INVESTMENT_ADVICE) : Optional.empty();
 	}
 
 	/** For model answers: advice or a price prediction (prompt-attack wording is not checked in answers). */

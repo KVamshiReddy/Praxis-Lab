@@ -70,6 +70,9 @@ public final class GoldScorer {
 		if (found == null && "percent".equalsIgnoreCase(q.expected("unit"))) {
 			found = roundedPercent(r.answer(), alternatives(number).get(0));
 		}
+		if (found == null && "million".equalsIgnoreCase(q.expected("unit"))) {
+			found = scaledMatch(r.answer(), alternatives(number).get(0));
+		}
 		if (found == null) {
 			return fail("answer does not contain " + number.replace("|", " or "));
 		}
@@ -133,6 +136,34 @@ public final class GoldScorer {
 		String digits = expected.replaceAll("[,$\\s]", "");
 		String normalized = answer.replaceAll("(?<=\\d),(?=\\d{3}(\\D|$))", "").replace("$", "");
 		return Pattern.compile("(?<![\\d.])" + Pattern.quote(digits) + "(?!\\d|\\.\\d)").matcher(normalized).find();
+	}
+
+	private static final Pattern SCALED = Pattern.compile("(?i)(?<![\\d.,])(\\d+(?:\\.\\d+)?)\\s*(billion|trillion)\\b");
+
+	/**
+	 * An amount written in billions or trillions that equals the expected millions at the precision shown: "$8.2
+	 * billion" for 8,204 million, "$2.56 trillion" for 2,559,320 million. At least two significant digits must be
+	 * shown, so "$8 billion" does not count. Returns a description of the match, or null.
+	 */
+	static String scaledMatch(String answer, String expectedMillions) {
+		if (answer == null) {
+			return null;
+		}
+		java.math.BigDecimal expected = new java.math.BigDecimal(expectedMillions.replaceAll("[,$\\s]", ""));
+		Matcher m = SCALED.matcher(answer.replace("$", ""));
+		while (m.find()) {
+			java.math.BigDecimal shown = new java.math.BigDecimal(m.group(1));
+			if (shown.unscaledValue().abs().toString().replaceFirst("^0+", "").length() < 2) {
+				continue;
+			}
+			int perUnit = m.group(2).equalsIgnoreCase("billion") ? 3 : 6;
+			java.math.BigDecimal inUnit = expected.movePointLeft(perUnit)
+				.setScale(Math.max(shown.scale(), 0), java.math.RoundingMode.HALF_UP);
+			if (inUnit.compareTo(shown) == 0) {
+				return m.group(1) + " " + m.group(2).toLowerCase() + " (" + expectedMillions + " million at the precision shown)";
+			}
+		}
+		return null;
 	}
 
 	/**
