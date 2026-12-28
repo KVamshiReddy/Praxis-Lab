@@ -52,6 +52,9 @@ praxis:
     check: false
     check-question: "What are Apple's main risk factors?"
   # Gold question runner (see GoldRunner): --praxis.gold=true asks every question in gold-file and writes a report.
+  tasks:
+    # "Do the job with AI" tasks: briefs, checks and traps. Relative to the backend/ working directory.
+    file: config/job-tasks.yml
   gold: false
   gold-file: config/gold-questions.yml
   # Held-out pool, chosen with --praxis.gold.file=heldout. Not for tuning; student agent tests and baselines only.

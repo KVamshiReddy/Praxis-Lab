@@ -1,12 +1,13 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-import { AnswerView } from './AnswerView'
-import { askTutor, TutorError, type TutorResponse } from './api'
+import { askTutor, fetchUsage, taskApi as realTaskApi, type StudentUsage, type TaskApi, type TutorResponse } from './api'
+import { TaskPage } from './TaskPage'
+import { TasksPage } from './TasksPage'
+import { Banner } from './Banner'
+import { parseRoute, type Route } from './routes'
+import { TutorChat, type Entry } from './TutorChat'
 
-type Entry =
-  | { id: number; question: string; state: 'loading' }
-  | { id: number; question: string; state: 'done'; response: TutorResponse }
-  | { id: number; question: string; state: 'error'; message: string }
+export type { Entry }
 
 const EXAMPLES = [
   "What was Apple's total net sales in fiscal 2026?",
@@ -14,98 +15,159 @@ const EXAMPLES = [
   'Should I buy Apple stock?',
 ]
 
-let nextId = 1
+function useHashRoute(): Route {
+  const [hash, setHash] = useState(() => window.location.hash)
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
+  return useMemo(() => parseRoute(hash), [hash])
+}
 
-export default function App({ ask = askTutor }: { ask?: (question: string) => Promise<TutorResponse> }) {
-  const [question, setQuestion] = useState('')
-  const [entries, setEntries] = useState<Entry[]>([])
-  const loading = entries.some((e) => e.state === 'loading')
+interface Props {
+  ask?: (question: string) => Promise<TutorResponse>
+  loadUsage?: () => Promise<StudentUsage>
+  taskApi?: TaskApi
+}
 
-  async function run(q: string, id: number) {
-    setEntries((list) => {
-      const pending: Entry = { id, question: q, state: 'loading' }
-      return list.some((e) => e.id === id) ? list.map((e) => (e.id === id ? pending : e)) : [...list, pending]
-    })
-    let done: Entry
-    try {
-      done = { id, question: q, state: 'done', response: await ask(q) }
-    } catch (e) {
-      const message = e instanceof TutorError ? e.message : 'Something went wrong. Try again.'
-      done = { id, question: q, state: 'error', message }
-    }
-    setEntries((list) => list.map((e) => (e.id === id ? done : e)))
-  }
-
-  function submit(q: string) {
-    const text = q.trim()
-    if (!text || loading) return
-    setQuestion('')
-    void run(text, nextId++)
-  }
-
-  function onSubmit(e: FormEvent) {
-    e.preventDefault()
-    submit(question)
-  }
+export default function App({ ask = askTutor, loadUsage = fetchUsage, taskApi }: Props) {
+  const route = useHashRoute()
+  const api = useMemo(() => taskApi ?? realTaskApi(), [taskApi])
+  const onTasks = route.page !== 'tutor'
 
   return (
-    <div className="page">
-      <div className="banner" role="note">
-        Demo data (seeded). Sources curated by the builder, not expert approved. Not investment advice.
-      </div>
-      <header>
-        <h1>Filings tutor</h1>
-        <p className="subtitle">Answers come only from the approved filings and guides, with sources.</p>
+    <div className="app">
+      <header className="topbar">
+        <span className="brand">Praxis Lab</span>
       </header>
+      <div className="shell">
+        <nav className="sidenav" aria-label="Main">
+          <ul>
+            <li>
+              <a
+                className={`nav-item${onTasks ? '' : ' nav-active'}`}
+                href="#tutor"
+                aria-current={onTasks ? undefined : 'page'}
+              >
+                Tutor
+              </a>
+            </li>
+            <li>
+              <a
+                className={`nav-item${onTasks ? ' nav-active' : ''}`}
+                href="#tasks"
+                aria-current={onTasks ? 'page' : undefined}
+              >
+                Job Tasks
+              </a>
+            </li>
+            <li>
+              <button type="button" className="nav-item" disabled>
+                Agent Lab <span className="soon">coming soon</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" className="nav-item" disabled>
+                Results <span className="soon">coming soon</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
 
-      <ol className="history" aria-label="Questions and answers">
-        {entries.map((e) => (
-          <li key={e.id} className="entry">
-            <p className="question">{e.question}</p>
-            {e.state === 'loading' && <p className="loading" role="status">Looking in the approved sources…</p>}
-            {e.state === 'done' && <AnswerView response={e.response} />}
-            {e.state === 'error' && (
-              <div className="error" role="alert">
-                <span>{e.message}</span>
-                <button type="button" disabled={loading} onClick={() => void run(e.question, e.id)}>
-                  Retry
-                </button>
-              </div>
-            )}
-          </li>
+        {route.page === 'tutor' && <TutorPage ask={ask} loadUsage={loadUsage} />}
+        {route.page === 'tasks' && <TasksPage api={api} />}
+        {route.page === 'task' && <TaskPage key={route.id} taskId={route.id} api={api} />}
+      </div>
+    </div>
+  )
+}
+
+function TutorPage({
+  ask,
+  loadUsage,
+}: {
+  ask: (question: string) => Promise<TutorResponse>
+  loadUsage: () => Promise<StudentUsage>
+}) {
+  const [usage, setUsage] = useState<StudentUsage | 'error' | null>(null)
+  const [answers, setAnswers] = useState(0)
+
+  // Cap usage from the backend: on load and after every answer.
+  useEffect(() => {
+    let live = true
+    loadUsage().then(
+      (u) => live && setUsage(u),
+      () => live && setUsage('error'),
+    )
+    return () => {
+      live = false
+    }
+  }, [answers, loadUsage])
+
+  return (
+    <main className="page" id="tutor">
+      <Banner />
+      <h1>Tutor</h1>
+      <p className="subtitle">Answers come only from the approved filings and guides, with sources.</p>
+      <TutorChat
+        ask={ask}
+        examples={EXAMPLES}
+        onAnswered={() => setAnswers((n) => n + 1)}
+        top={(entries) => <SessionBar entries={entries} usage={usage} />}
+      />
+    </main>
+  )
+}
+
+export function SessionBar({ entries, usage }: { entries: Entry[]; usage: StudentUsage | 'error' | null }) {
+  const done = entries.flatMap((e) => (e.state === 'done' ? [e.response] : []))
+  const count = (s: TutorResponse['status']) => done.filter((r) => r.status === s).length
+  const cost = done.reduce((sum, r) => sum + Number(r.usage.costUsd), 0)
+  const stats: [string, string][] = [
+    ['Asked', String(entries.length)],
+    ['Answered', String(count('ANSWERED'))],
+    ['Not answered', String(count('ABSTAINED'))],
+    ['Refused', String(count('REFUSED'))],
+    ['Session cost', `$${cost.toFixed(4)}`],
+  ]
+  return (
+    <section className="session" aria-label="This session">
+      <dl className="stats">
+        {stats.map(([label, value]) => (
+          <div key={label} className="stat">
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
         ))}
-      </ol>
+      </dl>
+      <CapMeter usage={usage} />
+    </section>
+  )
+}
 
-      <form className="ask" onSubmit={onSubmit}>
-        <label htmlFor="question" className="sr-only">
-          Question
-        </label>
-        <textarea
-          id="question"
-          value={question}
-          maxLength={1000}
-          rows={3}
-          placeholder="Ask about a company's filings, e.g. its net sales or risk factors"
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              submit(question)
-            }
-          }}
-        />
-        <button type="submit" disabled={loading || !question.trim()}>
-          {loading ? 'Asking…' : 'Ask'}
-        </button>
-      </form>
-
-      <div className="examples">
-        <span>Try:</span>
-        {EXAMPLES.map((q) => (
-          <button key={q} type="button" disabled={loading} onClick={() => submit(q)}>
-            {q}
-          </button>
-        ))}
+function CapMeter({ usage }: { usage: StudentUsage | 'error' | null }) {
+  if (usage === null) return <p className="cap cap-muted">Loading cost cap…</p>
+  if (usage === 'error') return <p className="cap cap-muted">Cost cap unavailable.</p>
+  const used = Number(usage.usedUsd)
+  const cap = Number(usage.capUsd)
+  const pct = cap > 0 ? Math.min(100, (used / cap) * 100) : 100
+  const level = pct >= 90 ? 'cap-high' : pct >= 70 ? 'cap-mid' : 'cap-low'
+  return (
+    <div className="cap">
+      <span className="cap-label">
+        Cap: ${used.toFixed(4)} of ${cap.toFixed(2)} used
+      </span>
+      <div
+        className={`meter ${level}`}
+        role="progressbar"
+        aria-label="Cost cap used"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+        aria-valuetext={`${pct.toFixed(1)}% of the cost cap used`}
+      >
+        <span style={{ width: `${pct}%` }} />
       </div>
     </div>
   )

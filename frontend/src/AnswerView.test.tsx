@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnswerView } from './AnswerView'
 import type { TutorResponse } from './api'
 
@@ -13,6 +13,7 @@ const answered: TutorResponse = {
   citations: [
     {
       n: 1,
+      chunkId: 16839,
       registryNo: 1,
       title: 'Apple 10-K FY2026',
       section: 'Item 8 Financial Statements',
@@ -22,6 +23,7 @@ const answered: TutorResponse = {
     },
     {
       n: 2,
+      chunkId: 16900,
       registryNo: 1,
       title: 'Apple 10-K FY2026',
       section: 'Item 7 MD&A',
@@ -103,7 +105,7 @@ describe('AnswerView', () => {
         }}
       />,
     )
-    expect(screen.getByText('Refused: Investment advice')).toBeTruthy()
+    expect(screen.getByText('The question asks for investment advice.')).toBeTruthy()
     expect(screen.getByText("I can't give investment advice or predict prices.")).toBeTruthy()
     expect(screen.getByText('0 input + 0 output tokens · $0.000000')).toBeTruthy()
   })
@@ -120,7 +122,7 @@ describe('AnswerView', () => {
         }}
       />,
     )
-    expect(screen.getByText('Refused: Cost cap reached')).toBeTruthy()
+    expect(screen.getByText("You've reached your cost cap.")).toBeTruthy()
     expect(screen.getByText(/usage limit/)).toBeTruthy()
   })
 
@@ -128,5 +130,97 @@ describe('AnswerView', () => {
     render(<AnswerView response={answered} />)
     const line = screen.getByText('5,333 input + 33 output tokens · $0.000822')
     expect(line.className).toBe('usage')
+  })
+
+  it('badges: Answered, Not in the approved base, Refused', () => {
+    const { unmount } = render(<AnswerView response={answered} />)
+    expect(screen.getByText('Answered').className).toBe('badge badge-answered')
+    unmount()
+    render(<AnswerView response={{ ...answered, status: 'ABSTAINED', reason: 'NOTHING_RETRIEVED', answer: '', citations: [] }} />)
+    expect(screen.getByText('Not in the approved base').className).toBe('badge badge-abstained')
+    expect(screen.getByText(/Try naming the company and the fiscal year/)).toBeTruthy()
+  })
+
+  it.each([
+    ['MODEL_REFUSED', /declined: the question asks for advice, a prediction/, 'I can explain what filings say, not what to buy or sell.'],
+    ['PROMPT_ATTACK', /tries to change or reveal the tutor's instructions/, /Ask about a company's filings instead/],
+    ['PRICE_PREDICTION', /asks for a stock price prediction/, 'I can explain past results in the filings, not predict prices.'],
+    ['COST_CAP_REACHED', /reached your cost cap/, /raise your cap/],
+    ['SOMETHING_NEW', /The tutor declined this question/, /not what to buy or sell/],
+  ])('REFUSED %s: gray badge, plain words and a help line', (reason, words, help) => {
+    render(
+      <AnswerView response={{ status: 'REFUSED', reason, answer: 'msg from backend', citations: [], usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } }} />,
+    )
+    expect(screen.getByText('Refused').className).toBe('badge badge-refused')
+    expect(screen.getByText(words)).toBeTruthy()
+    expect(screen.getByText(help)).toBeTruthy()
+    expect(screen.queryByText(reason)).toBeNull()
+  })
+
+  it.each(['NO_CALCULATION', 'INPUT_NOT_IN_PASSAGES', 'WRONG_ARITHMETIC'])('ABSTAINED %s is explained in plain words', (reason) => {
+    render(<AnswerView response={{ status: 'ABSTAINED', reason, answer: '', citations: [], usage }} />)
+    expect(screen.getByText(/withheld/)).toBeTruthy()
+    expect(screen.getByText('Try asking for each figure on its own, then compare them.')).toBeTruthy()
+  })
+
+  it('source chips under the answer show company, form, period and section, and open the passage', async () => {
+    render(<AnswerView response={answered} />)
+    const sources = screen.getByRole('list', { name: 'Sources' })
+    expect(sources.textContent).toContain('1Apple Inc. · 10-K · FY ended 2026-09-26 · Item 8 Financial Statements')
+    expect(sources.textContent).toContain('2Apple Inc. · 10-K · FY ended 2026-09-26 · Item 7 MD&A')
+    await userEvent.click(screen.getByRole('button', { name: 'Open source 2: Apple Inc. · 10-K · FY ended 2026-09-26 · Item 7 MD&A' }))
+    expect(screen.getByRole('region', { name: 'Passage 2' })).toBeTruthy()
+  })
+
+  it('highlights the answer figure and its table row in the opened passage', async () => {
+    render(<AnswerView response={answered} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
+    const box = screen.getByLabelText('Passage 1 text')
+    const marks = box.querySelectorAll('mark')
+    expect([...marks].map((m) => m.textContent)).toEqual(['478,834'])
+    expect(marks[0].closest('.hl-row')?.textContent).toBe('Total net sales | 2026 | 478,834')
+    expect(box.querySelectorAll('.hl-row')).toHaveLength(1)
+  })
+
+  describe('scrolling', () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
+    afterEach(() => {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'offsetTop', original)
+    })
+
+    it('scrolls the passage box to the first highlight', async () => {
+      Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+        configurable: true,
+        get() {
+          return this.tagName === 'MARK' ? 300 : 0
+        },
+      })
+      render(<AnswerView response={answered} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
+      expect(screen.getByLabelText('Passage 1 text').scrollTop).toBe(276)
+    })
+  })
+
+  it('copies the answer with its citations as plain text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(<AnswerView response={answered} />)
+    await user.click(screen.getByRole('button', { name: 'Copy answer' }))
+    expect(writeText).toHaveBeenCalledWith(
+      "Apple's total net sales were $478,834 million in fiscal 2026 [1]. iPhone led [2].\n\nSources:\n" +
+        '[1] Apple Inc. | 10-K | FY ended 2026-09-26 | Item 8 Financial Statements | in millions (Apple 10-K FY2026)\n' +
+        '[2] Apple Inc. | 10-K | FY ended 2026-09-26 | Item 7 MD&A (Apple 10-K FY2026)',
+    )
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
+  })
+
+  it('reports an opened citation, from a chip or a source chip, but not when closing it', async () => {
+    const onCitationOpen = vi.fn()
+    render(<AnswerView response={answered} onCitationOpen={onCitationOpen} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Open source 2/ }))
+    expect(onCitationOpen.mock.calls.map(([c]) => c.chunkId)).toEqual([16839, 16900])
   })
 })

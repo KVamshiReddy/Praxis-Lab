@@ -319,7 +319,7 @@ public class TutorService {
 	private static List<Citation> citations(Set<Integer> cited, List<RetrievedChunk> passages) {
 		return cited.stream().map(n -> {
 			RetrievedChunk c = passages.get(n - 1);
-			return new Citation(n, c.registryNo(), c.sourceTitle(), c.section(), c.contextHeader(), snippet(c.text()),
+			return new Citation(n, c.chunkId(), c.registryNo(), c.sourceTitle(), c.section(), c.contextHeader(), snippet(c.text()),
 					passageText(c.text()));
 		}).toList();
 	}

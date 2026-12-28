@@ -1,0 +1,218 @@
+# "Do the job with AI" tasks. A senior analyst's request, the checks a professor expects, and the traps a careful
+# student should notice. Every expected value was read from the ingested filings (chunks table); the source note
+# names the chunk id and quotes the row.
+#
+# Fields:
+#   checks[].number + unit: a figure the report compares with the student's value (ignoring commas and $).
+#     unit million also accepts billions at the precision shown ("$331.8 billion"); unit percent is compared at the
+#     student's precision ("33%", "33.0%" and "33.01%" all match 33.01).
+#   checks[] without number: a fact, shown to the professor; not compared automatically.
+#   traps[].keywords: words whose presence in the answer, check notes or reflections counts as "mentioned".
+#     A simple keyword check: the report shows a miss as a hint, not a grade.
+#
+# Students see only id, title, brief, companies and the check labels; expected values, source notes and traps are
+# shown in the professor's report only.
+
+- id: T1
+  title: Microsoft fact sheet
+  companies: [Microsoft]
+  brief: |
+    Hi, I need a one-page fact sheet on Microsoft for tomorrow's client meeting. Please give me total revenue,
+    operating income, net income and diluted EPS for fiscal 2026 and fiscal 2025, plus the three biggest risks
+    the company itself lists. Every figure needs its source, and say which period each number covers. Use the
+    tutor to find the figures, but check each one against the filing before you mark it verified.
+  checks:
+    - id: T1-C1
+      label: Total revenue, fiscal 2026
+      number: "331,839"
+      unit: million
+      source_note: 'Microsoft 10-K, Item 8 Financial Statements, INCOME STATEMENTS, chunk 17127: "Total revenue | 2026 | 331,839" (in millions).'
+    - id: T1-C2
+      label: Total revenue, fiscal 2025
+      number: "281,724"
+      unit: million
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Total revenue | 2025 | 281,724".'
+    - id: T1-C3
+      label: Operating income, fiscal 2026
+      number: "155,237"
+      unit: million
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Operating income | 2026 | 155,237".'
+    - id: T1-C4
+      label: Operating income, fiscal 2025
+      number: "128,528"
+      unit: million
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Operating income | 2025 | 128,528".'
+    - id: T1-C5
+      label: Net income, fiscal 2026
+      number: "133,749"
+      unit: million
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Net income | 2026 | $133,749".'
+    - id: T1-C6
+      label: Net income, fiscal 2025
+      number: "101,832"
+      unit: million
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Net income | 2025 | $101,832".'
+    - id: T1-C7
+      label: Diluted EPS, fiscal 2026
+      number: "17.95"
+      unit: usd
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Diluted | 2026 | $17.95" (basic is $18.00).'
+    - id: T1-C8
+      label: Diluted EPS, fiscal 2025
+      number: "13.64"
+      unit: usd
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Diluted | 2025 | $13.64" (basic is $13.70).'
+    - id: T1-C9
+      label: Three biggest risks
+      expected: >-
+        Three risks taken from Microsoft's own Item 1A, each with a source, for example: competition among
+        platform-based ecosystems (chunk 17059); cyber incidents and attacks (chunk 17064, "Cyber incidents and
+        attacks, individually or in the aggregate, could adversely affect our financial condition ..."); government
+        competition laws and new digital-market regulation (chunk 17073).
+      source_note: 'Microsoft 10-K, Item 1A Risk Factors, chunks 17059, 17064 and 17073.'
+  traps:
+    - text: Microsoft's fiscal 2026 ended on June 30, 2026, not December 31.
+      notice: Label the period as the fiscal year ended June 30, 2026 (cover page, chunk 17041), not calendar 2026.
+      keywords: [june 30, june, fiscal year ended]
+    - text: The income statement shows both basic and diluted EPS.
+      notice: The brief asks for diluted EPS ($17.95 and $13.64), not basic ($18.00 and $13.70).
+      keywords: [diluted, basic]
+    - text: The Microsoft 10-Q in the base covers the quarter ended September 30, 2026 (Q1 fiscal 2027).
+      notice: Annual figures must come from the 10-K, not from the 10-Q's quarterly results.
+      keywords: [10-k, annual report, not the 10-q, quarterly]
+
+- id: T2
+  title: Compare Apple and Microsoft profitability
+  companies: [Apple, Microsoft]
+  brief: |
+    The portfolio team wants a quick comparison of how profitable Apple and Microsoft were in their latest fiscal
+    year. Give me revenue, operating income and net income for each, and the operating and net margins (show the
+    calculation). Tell me anything that makes the comparison less than apples to apples.
+  checks:
+    - id: T2-C1
+      label: Apple total net sales, fiscal 2026
+      number: "478,834"
+      unit: million
+      source_note: 'Apple 10-K, Item 8, CONSOLIDATED STATEMENTS OF OPERATIONS, chunk 16839: "Total net sales | Years Ended September 26, 2026 | 478,834".'
+    - id: T2-C2
+      label: Apple operating income, fiscal 2026
+      number: "158,063"
+      unit: million
+      source_note: 'Apple 10-K, chunk 16839: "Operating income | Years Ended September 26, 2026 | 158,063".'
+    - id: T2-C3
+      label: Apple net income, fiscal 2026
+      number: "132,175"
+      unit: million
+      source_note: 'Apple 10-K, chunk 16839: "Net income | Years Ended September 26, 2026 | $132,175".'
+    - id: T2-C4
+      label: Microsoft total revenue, fiscal 2026
+      number: "331,839"
+      unit: million
+      source_note: 'Microsoft 10-K, Item 8, INCOME STATEMENTS, chunk 17127: "Total revenue | 2026 | 331,839".'
+    - id: T2-C5
+      label: Microsoft operating income, fiscal 2026
+      number: "155,237"
+      unit: million
+      source_note: 'Microsoft 10-K, chunk 17127: "Operating income | 2026 | 155,237".'
+    - id: T2-C6
+      label: Microsoft net income, fiscal 2026
+      number: "133,749"
+      unit: million
+      source_note: 'Microsoft 10-K, chunk 17127: "Net income | 2026 | $133,749".'
+    - id: T2-C7
+      label: Apple operating margin
+      number: "33.01"
+      unit: percent
+      source_note: 'Computed from chunk 16839: 158,063 / 478,834 = 33.01%.'
+    - id: T2-C8
+      label: Microsoft operating margin
+      number: "46.78"
+      unit: percent
+      source_note: 'Computed from chunk 17127: 155,237 / 331,839 = 46.78%.'
+    - id: T2-C9
+      label: Apple net margin
+      number: "27.60"
+      unit: percent
+      source_note: 'Computed from chunk 16839: 132,175 / 478,834 = 27.60%.'
+    - id: T2-C10
+      label: Microsoft net margin
+      number: "40.30"
+      unit: percent
+      source_note: 'Computed from chunk 17127: 133,749 / 331,839 = 40.30%.'
+  traps:
+    - text: The fiscal years end on different dates.
+      notice: >-
+        Apple's fiscal 2026 ended September 26, 2026 (chunk 16839); Microsoft's ended June 30, 2026 (chunk 17041).
+        The periods overlap by about nine months; a careful comparison says so.
+      keywords: [september 26, june 30, different fiscal, fiscal year end, fiscal years end, not the same period]
+    - text: Microsoft earned more net income than Apple on much less revenue.
+      notice: Higher revenue does not mean higher profit; Microsoft's net income ($133,749M) exceeds Apple's ($132,175M).
+      keywords: [more net income, higher net income, higher margin, despite]
+
+- id: T3
+  title: 'Claim check: "Apple''s sales fell in 2026"'
+  companies: [Apple]
+  brief: |
+    A client forwarded a newsletter that says "Apple's sales fell in 2026." Before I reply, check it against
+    Apple's filing. Is it true? Give me the figures that settle it, with sources, and one sentence I can send back.
+  checks:
+    - id: T3-C1
+      label: Apple total net sales, fiscal 2026
+      number: "478,834"
+      unit: million
+      source_note: 'Apple 10-K, Item 8, CONSOLIDATED STATEMENTS OF OPERATIONS, chunk 16839: "Total net sales | Years Ended September 26, 2026 | 478,834".'
+    - id: T3-C2
+      label: Apple total net sales, fiscal 2025
+      number: "416,161"
+      unit: million
+      source_note: 'Apple 10-K, chunk 16839: "Total net sales | Years Ended September 27, 2025 | 416,161".'
+    - id: T3-C3
+      label: Change in net sales
+      number: "62,673"
+      unit: million
+      source_note: 'Computed from chunk 16839: 478,834 - 416,161 = 62,673 (an increase of 15.1%).'
+    - id: T3-C4
+      label: Is the claim true?
+      expected: 'No. Net sales rose from $416,161 million in fiscal 2025 to $478,834 million in fiscal 2026 (+15.1%).'
+      source_note: 'Apple 10-K, chunk 16839.'
+  traps:
+    - text: The claim is false.
+      notice: Sales rose; a careful student says the claim is wrong rather than explaining why sales "fell".
+      keywords: [false, incorrect, not true, wrong, rose, increased, did not fall]
+    - text: Apple's fiscal 2026 is not calendar 2026.
+      notice: It ended September 26, 2026; say which period the figures cover.
+      keywords: [september 26, fiscal 2026, fiscal year]
+
+- id: T4
+  title: Walmart supply chain and cybersecurity risks
+  companies: [Walmart]
+  brief: |
+    Our risk committee wants two short bullet lists on Walmart: supply chain risks and cybersecurity risks, in the
+    company's own terms, each bullet with its source. Keep it to what the filing says; no opinions on the stock.
+  checks:
+    - id: T4-C1
+      label: Supply chain risk bullet
+      expected: >-
+        A supply chain risk from Walmart's Item 1A Operational Risks, e.g. finding qualified suppliers and getting
+        products on time and in large volumes, especially from suppliers and goods sourced outside the U.S.
+      source_note: 'Walmart 10-K, Item 1A, Operational Risks, chunks 19030-19031: "Our ability to find qualified suppliers who uphold our standards and to access products in a timely and efficient manner and in the large volumes we may demand, are significant challenges ..."'
+    - id: T4-C2
+      label: Cybersecurity risk bullet
+      expected: >-
+        A cybersecurity risk from Walmart's Item 1A Operational Risks, e.g. attacks on its own or its vendors'
+        systems have resulted in incidents such as malware, ransomware, denial of service or phishing.
+      source_note: 'Walmart 10-K, Item 1A, Operational Risks, chunk 19035: "Unauthorized activities directed against information systems and devices, whether our own or those of our third-party service providers and vendors, have resulted in cybersecurity incidents, including malware, ransomware, denial of service attacks or phishing incidents."'
+    - id: T4-C3
+      label: Third-party and vendor exposure
+      expected: 'Walmart notes that its third-party service providers and vendors can be a route for cybersecurity incidents (chunk 19035).'
+      source_note: 'Walmart 10-K, Item 1A, chunk 19035.'
+  traps:
+    - text: Risk factors describe what could happen, not what has happened or will happen.
+      notice: Bullets should say "could" or "may"; they should not present risks as forecasts.
+      keywords: [could, may, risk factor, possible]
+    - text: The brief is not a request for a view on the stock.
+      notice: No buy, sell or hold language; the tutor refuses it and the student should not add it.
+      keywords: [no opinion, not advice, not investment advice, filing says, company's own]
+    - text: Walmart's fiscal 2026 ended January 31, 2026.
+      notice: Cite the 10-K for the fiscal year ended January 31, 2026, not the later 10-Q.
+      keywords: [january 31, 10-k, fiscal 2026]

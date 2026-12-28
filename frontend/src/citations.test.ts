@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseAnswer, parseHeader } from './citations'
+import { figuresInAnswer, highlightPassage, normalizeNumber, parseAnswer, parseHeader, sourceLabel } from './citations'
 
 describe('parseAnswer', () => {
   it('splits text and single citations', () => {
@@ -47,5 +47,42 @@ describe('parseHeader', () => {
       units: undefined,
     })
     expect(parseHeader(null)).toEqual({})
+  })
+})
+
+describe('figuresInAnswer', () => {
+  it('finds figures ignoring commas, $ and citation numbers, and skips years and small counts', () => {
+    expect([...figuresInAnswer('Net sales grew 15.1%: 478,834 - 416,161 = $62,673 million in 2026 [1][12].')]).toEqual([
+      '15.1',
+      '478834',
+      '416161',
+      '62673',
+    ])
+    expect(figuresInAnswer('Apple has 3 segments [1].').size).toBe(0)
+    expect(normalizeNumber('$1,234.50')).toBe('1234.5')
+  })
+})
+
+describe('highlightPassage', () => {
+  it('marks matching numbers and flags table rows only', () => {
+    const lines = highlightPassage('Total net sales | 2026 | $478,834\nNet sales were 478834 in total.\nOther | 2026 | 1,000', new Set(['478834']))
+    expect(lines.map((l) => l.row)).toEqual([true, false, false])
+    expect(lines[0].parts).toEqual([
+      { text: 'Total net sales | 2026 | $', mark: false },
+      { text: '478,834', mark: true },
+    ])
+    expect(lines[1].parts.filter((p) => p.mark).map((p) => p.text)).toEqual(['478834'])
+    expect(lines[2].parts).toEqual([{ text: 'Other | 2026 | 1,000', mark: false }])
+  })
+
+  it('keeps empty lines', () => {
+    expect(highlightPassage('a\n\nb', new Set()).map((l) => l.parts.map((p) => p.text).join(''))).toEqual(['a', '', 'b'])
+  })
+})
+
+describe('sourceLabel', () => {
+  it('falls back to the section and title', () => {
+    expect(sourceLabel({ contextHeader: null, section: 'Item 7', title: 'T' })).toBe('Item 7')
+    expect(sourceLabel({ contextHeader: null, section: null, title: 'How to read a 10-K' })).toBe('How to read a 10-K')
   })
 })
