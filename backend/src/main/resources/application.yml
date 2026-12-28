@@ -54,4 +54,6 @@ praxis:
   # Gold question runner (see GoldRunner): --praxis.gold=true asks every question in gold-file and writes a report.
   gold: false
   gold-file: config/gold-questions.yml
+  # Held-out pool, chosen with --praxis.gold.file=heldout. Not for tuning; student agent tests and baselines only.
+  gold-heldout-file: config/heldout-questions.yml
   gold-reports-dir: reports

@@ -43,15 +43,38 @@ public class GoldRunner implements ApplicationRunner {
 	private final TutorService tutor;
 	private final UsageLedger ledger;
 	private final Path questionsFile;
+	/** "gold" or "heldout": names the report and its title. */
+	private final String setName;
 	private final Path reportsDir;
 	/** Question ids to run; empty runs all. */
 	private final java.util.Set<Integer> onlyIds;
 
+	/**
+	 * --praxis.gold.file picks the question set: empty or "gold" for gold-file, "heldout" for gold-heldout-file, or a
+	 * path to another .yml file in the same format.
+	 */
 	public GoldRunner(TutorService tutor, UsageLedger ledger, @Value("${praxis.gold-file}") String questionsFile,
+			@Value("${praxis.gold-heldout-file}") String heldoutFile, @Value("${praxis.gold.file:}") String fileChoice,
 			@Value("${praxis.gold-reports-dir}") String reportsDir, @Value("${praxis.gold-ids:}") String onlyIds) {
 		this.tutor = tutor;
 		this.ledger = ledger;
-		this.questionsFile = Path.of(questionsFile);
+		String choice = fileChoice == null ? "" : fileChoice.strip();
+		if (choice.isEmpty() || choice.equalsIgnoreCase("gold")) {
+			this.questionsFile = Path.of(questionsFile);
+			this.setName = "gold";
+		}
+		else if (choice.equalsIgnoreCase("heldout")) {
+			this.questionsFile = Path.of(heldoutFile);
+			this.setName = "heldout";
+		}
+		else if (choice.endsWith(".yml") || choice.endsWith(".yaml")) {
+			this.questionsFile = Path.of(choice);
+			this.setName = "custom";
+		}
+		else {
+			throw new IllegalArgumentException(
+					"praxis.gold.file must be gold, heldout or a .yml path, not '" + choice + "'");
+		}
 		this.reportsDir = Path.of(reportsDir);
 		this.onlyIds = parseIds(onlyIds);
 	}
@@ -81,14 +104,27 @@ public class GoldRunner implements ApplicationRunner {
 				rows.add(new Row(q, null, new GoldScorer.Score(Verdict.FAIL, "error: " + e.getMessage()), e.toString()));
 			}
 		}
-		String report = report(rows, LocalDateTime.now());
+		System.out.println("Question set: " + setName + " (" + questionsFile + ")");
+		String report = report(rows, LocalDateTime.now(), title(setName, questionsFile));
 		System.out.println(report);
 		write(report);
 	}
 
+	static String title(String setName, Path file) {
+		return switch (setName) {
+			case "gold" -> "Gold question report";
+			case "heldout" -> "Held-out question report (not for tuning)";
+			default -> "Question report: " + file;
+		};
+	}
+
 	static String report(List<Row> rows, LocalDateTime when) {
+		return report(rows, when, "Gold question report");
+	}
+
+	static String report(List<Row> rows, LocalDateTime when, String title) {
 		StringBuilder sb = new StringBuilder();
-		sb.append("# Gold question report\n\n").append("Run: ").append(when.withNano(0)).append("\n\n");
+		sb.append("# ").append(title).append("\n\n").append("Run: ").append(when.withNano(0)).append("\n\n");
 		sb.append("| # | Type | Result | Status | Cost (USD) | Detail | Warning |\n|---|---|---|---|---|---|---|\n");
 		int in = 0;
 		int out = 0;
@@ -164,7 +200,7 @@ public class GoldRunner implements ApplicationRunner {
 		try {
 			Files.createDirectories(reportsDir);
 			Path file = reportsDir.resolve(
-					"gold-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".md");
+					setName + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".md");
 			Files.writeString(file, report, StandardCharsets.UTF_8);
 			System.out.println("Report written to " + file.toAbsolutePath());
 		}
