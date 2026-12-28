@@ -49,7 +49,7 @@ describe('AnswerView', () => {
     expect(passage.textContent).toContain('Item 8 Financial Statements')
     // The full text, not the 240-character snippet, in its own scrollable box with line breaks kept.
     const text = screen.getByLabelText('Passage 1 text')
-    expect(text.className).toBe('passage-text')
+    expect(text.classList.contains('passage-text')).toBe(true)
     expect(text.textContent).toBe(
       'Table: Consolidated Statements of Operations\nProducts | 2026 | 307,003\nServices | 2026 | 171,831\nTotal net sales | 2026 | 478,834',
     )
@@ -182,22 +182,73 @@ describe('AnswerView', () => {
     expect(box.querySelectorAll('.hl-row')).toHaveLength(1)
   })
 
+  it('mutes the lines without a cited figure and keeps the cited line in ink', async () => {
+    render(<AnswerView response={answered} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
+    const box = screen.getByLabelText('Passage 1 text')
+    expect(box.className).toBe('passage-text has-cited')
+    expect([...box.querySelectorAll('.cited-line')].map((l) => l.textContent)).toEqual(['Total net sales | 2026 | 478,834'])
+  })
+
+  it('does not mute anything when no figure in the passage is cited', async () => {
+    render(<AnswerView response={answered} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Source 2' }))
+    const box = screen.getByLabelText('Passage 2 text')
+    expect(box.className).toBe('passage-text')
+    expect(box.querySelectorAll('.cited-line')).toHaveLength(0)
+  })
+
   describe('scrolling', () => {
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
+    const props = ['offsetTop', 'offsetHeight', 'clientHeight'] as const
+    const originals = props.map((p) => [p, Object.getOwnPropertyDescriptor(HTMLElement.prototype, p)] as const)
     afterEach(() => {
-      if (original) Object.defineProperty(HTMLElement.prototype, 'offsetTop', original)
+      for (const [p, d] of originals) {
+        if (d) Object.defineProperty(HTMLElement.prototype, p, d)
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[p]
+      }
     })
 
-    it('scrolls the passage box to the first highlight', async () => {
+    it('scrolls the passage box so the first highlight sits in its vertical middle', async () => {
       Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
         configurable: true,
         get() {
           return this.tagName === 'MARK' ? 300 : 0
         },
       })
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+        configurable: true,
+        get() {
+          return this.tagName === 'MARK' ? 20 : 0
+        },
+      })
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+        configurable: true,
+        get() {
+          return this.tagName === 'BLOCKQUOTE' ? 200 : 0
+        },
+      })
       render(<AnswerView response={answered} />)
       await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
-      expect(screen.getByLabelText('Passage 1 text').scrollTop).toBe(276)
+      // 300 - (200 - 20) / 2: 90px of room above the figure and 90px below.
+      expect(screen.getByLabelText('Passage 1 text').scrollTop).toBe(210)
+    })
+
+    it('does not scroll above the top when the highlight is near the start', async () => {
+      Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+        configurable: true,
+        get() {
+          return this.tagName === 'MARK' ? 30 : 0
+        },
+      })
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+        configurable: true,
+        get() {
+          return this.tagName === 'BLOCKQUOTE' ? 200 : 0
+        },
+      })
+      render(<AnswerView response={answered} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Source 1' }))
+      expect(screen.getByLabelText('Passage 1 text').scrollTop).toBe(0)
     })
   })
 

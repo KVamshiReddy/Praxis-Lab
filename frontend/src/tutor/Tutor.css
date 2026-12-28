@@ -279,6 +279,15 @@
   background: var(--accent-soft);
 }
 
+/* When a figure is cited, other lines are muted and the cited line stays in ink. */
+.passage-text.has-cited {
+  color: var(--muted);
+}
+
+.passage-text.has-cited .cited-line {
+  color: var(--ink);
+}
+
 /* The cited figure: amber text on a faint amber background, swept in once. */
 .passage-text mark {
   padding: 0 3px;

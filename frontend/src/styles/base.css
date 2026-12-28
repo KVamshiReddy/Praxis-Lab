@@ -91,6 +91,19 @@ textarea {
   outline-offset: 2px;
 }
 
+/* Headings and the main area are not controls: no focus ring or text caret on them after a route change.
+   Buttons, links and inputs keep their focus ring. */
+main:focus,
+main:focus-visible,
+:is(h1, h2, h3, h4):focus,
+:is(h1, h2, h3, h4):focus-visible {
+  outline: none;
+}
+
+:is(h1, h2, h3, h4) {
+  caret-color: transparent;
+}
+
 ::selection {
   background: var(--accent-soft);
 }

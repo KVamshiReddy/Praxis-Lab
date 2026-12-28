@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef } from 'react'
 import type { Citation } from '../api'
-import { figuresInAnswer, highlightPassage, parseHeader } from './citations'
+import { figuresInAnswer, highlightPassage, parseHeader, type PassageLine } from './citations'
 
 /**
  * The full text of a cited passage, with the figures from the answer highlighted.
@@ -11,10 +11,14 @@ export function PassageView({ citation, answer }: { citation: Citation; answer: 
   const box = useRef<HTMLQuoteElement>(null)
   const lines = highlightPassage(citation.text || citation.snippet, figuresInAnswer(answer))
 
+  // Some line holds a cited figure: the other lines are muted, so the cited one stands out.
+  const anyCited = lines.some((line) => line.parts.some((p) => p.mark))
+
+  // Scroll the box (not the page) so the first highlighted figure sits in its vertical middle.
   useEffect(() => {
     const el = box.current
     const mark = el?.querySelector('mark')
-    if (el && mark) el.scrollTop = Math.max(0, mark.offsetTop - 24)
+    if (el && mark) el.scrollTop = Math.max(0, mark.offsetTop - (el.clientHeight - mark.offsetHeight) / 2)
   }, [citation.n])
 
   return (
@@ -27,11 +31,16 @@ export function PassageView({ citation, answer }: { citation: Citation; answer: 
         {h.units && <Field label="Units" value={h.units} />}
       </dl>
       {citation.title && <p className="passage-title">{citation.title}</p>}
-      <blockquote ref={box} className="passage-text" tabIndex={0} aria-label={`Passage ${citation.n} text`}>
+      <blockquote
+        ref={box}
+        className={`passage-text${anyCited ? ' has-cited' : ''}`}
+        tabIndex={0}
+        aria-label={`Passage ${citation.n} text`}
+      >
         {lines.map((line, i) => (
           <Fragment key={i}>
             {i > 0 && '\n'}
-            <span className={line.row ? 'hl-row' : undefined}>
+            <span className={lineClass(line)}>
               {line.parts.map((p, j) => (p.mark ? <mark key={j}>{p.text}</mark> : <Fragment key={j}>{p.text}</Fragment>))}
             </span>
           </Fragment>
@@ -39,6 +48,12 @@ export function PassageView({ citation, answer }: { citation: Citation; answer: 
       </blockquote>
     </section>
   )
+}
+
+function lineClass(line: PassageLine): string | undefined {
+  const cited = line.parts.some((p) => p.mark)
+  const names = [line.row && 'hl-row', cited && 'cited-line'].filter(Boolean)
+  return names.length > 0 ? names.join(' ') : undefined
 }
 
 function Field({ label, value }: { label: string; value: string }) {
