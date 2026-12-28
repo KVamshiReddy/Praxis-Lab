@@ -26,9 +26,12 @@ public record AgentReport(long agentId, String agentName, boolean seeded, long s
 			BigDecimal latestOwnPassRate, BigDecimal latestHeldoutPassRate) {
 	}
 
-	/** Latest DONE run of each kind, side by side. */
+	/**
+	 * Latest DONE run of each kind, side by side. heldoutOutsideScope: unseen questions in that run outside the agent's
+	 * companies, left out of its pass rate.
+	 */
 	public record Scores(BigDecimal ownPassRate, Integer ownVersion, BigDecimal heldoutPassRate, Integer heldoutVersion,
-			BigDecimal gapPoints) {
+			BigDecimal gapPoints, Integer heldoutOutsideScope) {
 	}
 
 	public record FailureLine(long runId, int versionNumber, RunKind kind, long itemId, String question,

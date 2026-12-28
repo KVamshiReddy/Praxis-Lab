@@ -352,6 +352,43 @@ class AgentLabFlowTest {
 	}
 
 	@Test
+	void unseenQuestionsOutsideTheAgentsScopeAreCountedApartInRunSummaryAndReport() {
+		long id = newAgent(settings("", List.of("Apple"), 6));
+
+		RunView v = runs.start(id, 1, new StartRequest(RunKind.HELDOUT));
+
+		List<AgentRunService.ItemView> outside = v.items().stream()
+			.filter(i -> TutorService.NOT_IN_AGENT_SCOPE.equals(i.reason()))
+			.toList();
+		assertThat(outside).isNotEmpty().allSatisfy(i -> {
+			assertThat(i.outOfScope()).isTrue();
+			assertThat(i.passed()).isNull();
+			assertThat(i.scoreNote()).startsWith(RunScorer.OUTSIDE_SCOPE);
+		});
+		// Questions in scope are scored as before.
+		List<AgentRunService.ItemView> inScope = v.items().stream().filter(i -> !i.outOfScope()).toList();
+		assertThat(inScope).isNotEmpty().allSatisfy(i -> assertThat(i.scoreNote()).doesNotStartWith(RunScorer.OUTSIDE_SCOPE));
+
+		AgentRunService.RunLine run = v.run();
+		long passed = inScope.stream().filter(i -> Boolean.TRUE.equals(i.passed())).count();
+		long needsCheck = inScope.stream().filter(i -> i.passed() == null).count();
+		assertThat(run.outOfScopeCount()).isEqualTo(outside.size());
+		assertThat(run.needsCheckCount()).isEqualTo((int) needsCheck);
+		assertThat(run.passedCount()).isEqualTo((int) passed);
+		long scored = 10 - outside.size() - needsCheck;
+		assertThat(run.passRate()).isEqualByComparingTo(BigDecimal.valueOf(passed * 100)
+			.divide(BigDecimal.valueOf(scored), 1, java.math.RoundingMode.HALF_UP));
+
+		assertThat(runs.runs(id)).singleElement().satisfies(r -> assertThat(r.outOfScopeCount()).isEqualTo(outside.size()));
+		assertThat(runs.summary(id).heldoutOutsideScope()).isEqualTo(outside.size());
+		AgentReport report = reports.report(id);
+		assertThat(report.scores().heldoutOutsideScope()).isEqualTo(outside.size());
+		assertThat(report.runs()).singleElement().satisfies(r -> assertThat(r.outOfScopeCount()).isEqualTo(outside.size()));
+		// Outside the scope is not a failure.
+		assertThat(report.failures()).noneMatch(f -> f.scoreNote().startsWith(RunScorer.OUTSIDE_SCOPE));
+	}
+
+	@Test
 	void summaryWarnsWhenOwnTestsScoreMuchHigherThanUnseenQuestions() {
 		long id = newAgent(settings("", ALL, 6));
 		agents.replaceTestCases(id, fourTests());

@@ -44,7 +44,7 @@ public class JdbcAgentStore {
 
 	/** The outcome of asking one item. */
 	public record ItemResult(String answerText, String status, String reason, List<Long> citationChunkIds,
-			Boolean passed, String scoreNote, BigDecimal costUsd, int inputTokens, int outputTokens) {
+			Boolean passed, String scoreNote, BigDecimal costUsd, int inputTokens, int outputTokens, boolean outOfScope) {
 	}
 
 	private final JdbcTemplate jdbc;
@@ -177,9 +177,9 @@ public class JdbcAgentStore {
 	public void recordItem(long itemId, ItemResult r) {
 		jdbc.update("""
 				UPDATE agent_run_item SET answer_text = ?, status = ?, reason = ?, citation_chunk_ids = ?::bigint[],
-				  passed = ?, score_note = ?, cost_usd = ?, input_tokens = ?, output_tokens = ? WHERE id = ?""",
-				r.answerText(), r.status(), r.reason(), longArray(r.citationChunkIds()), r.passed(), r.scoreNote(),
-				r.costUsd(), r.inputTokens(), r.outputTokens(), itemId);
+				  passed = ?, score_note = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, out_of_scope = ?
+				WHERE id = ?""", r.answerText(), r.status(), r.reason(), longArray(r.citationChunkIds()), r.passed(),
+				r.scoreNote(), r.costUsd(), r.inputTokens(), r.outputTokens(), r.outOfScope(), itemId);
 	}
 
 	/** Totals come from the run's items. */
@@ -187,7 +187,9 @@ public class JdbcAgentStore {
 		jdbc.update("""
 				UPDATE agent_run r SET status = ?, status_message = ?, finished_at = now(),
 				  passed_count = (SELECT count(*) FROM agent_run_item i WHERE i.run_id = r.id AND i.passed),
-				  needs_check_count = (SELECT count(*) FROM agent_run_item i WHERE i.run_id = r.id AND i.passed IS NULL),
+				  needs_check_count = (SELECT count(*) FROM agent_run_item i
+				    WHERE i.run_id = r.id AND i.passed IS NULL AND NOT i.out_of_scope),
+				  out_of_scope_count = (SELECT count(*) FROM agent_run_item i WHERE i.run_id = r.id AND i.out_of_scope),
 				  cost_usd = (SELECT coalesce(sum(cost_usd), 0) FROM agent_run_item i WHERE i.run_id = r.id),
 				  input_tokens = (SELECT coalesce(sum(input_tokens), 0) FROM agent_run_item i WHERE i.run_id = r.id),
 				  output_tokens = (SELECT coalesce(sum(output_tokens), 0) FROM agent_run_item i WHERE i.run_id = r.id)
@@ -283,7 +285,7 @@ public class JdbcAgentStore {
 			rs.getString("status_message"), rs.getInt("question_count"), rs.getInt("passed_count"),
 			rs.getInt("needs_check_count"), rs.getBigDecimal("cost_usd"), rs.getInt("input_tokens"),
 			rs.getInt("output_tokens"), rs.getBigDecimal("estimated_max_usd"), rs.getBoolean("contaminated"),
-			rs.getInt("seen_count"));
+			rs.getInt("seen_count"), rs.getInt("out_of_scope_count"));
 
 	private static final RowMapper<RunItem> ITEM = (rs, i) -> new RunItem(rs.getLong("id"), rs.getLong("run_id"),
 			rs.getInt("position"), rs.getString("question_ref"), rs.getString("question_type"),
@@ -292,7 +294,7 @@ public class JdbcAgentStore {
 			longs(rs.getArray("citation_chunk_ids")), (Boolean) rs.getObject("passed"), rs.getString("score_note"),
 			rs.getString("failure_tag") == null ? null : FailureTag.valueOf(rs.getString("failure_tag")),
 			rs.getString("failure_explanation"), rs.getBigDecimal("cost_usd"), rs.getInt("input_tokens"),
-			rs.getInt("output_tokens"));
+			rs.getInt("output_tokens"), rs.getBoolean("out_of_scope"));
 
 	/** A Postgres array literal. Values are validated names (companies, forms), quoted and escaped anyway. */
 	static String textArray(List<String> values) {

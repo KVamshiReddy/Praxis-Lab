@@ -90,13 +90,13 @@ class RunScorerTest {
 
 	static Run run(RunKind kind, RunStatus status) {
 		return new Run(1, 1, 1, kind, 1, Instant.now(), null, status, null, 10, 0, 0, BigDecimal.ZERO, 0, 0,
-				BigDecimal.ZERO, false, 0);
+				BigDecimal.ZERO, false, 0, 0);
 	}
 
 	static RunItem item(Boolean passed) {
 		return new RunItem(7, 1, 1, "heldout-101", "figure", "How much did Apple's Services business bring in?",
 				Expectation.ANSWER, "an answer with 123,301", "answer", "ANSWERED", null, List.of(16839L), passed,
-				"answer does not contain 123,301", null, null, BigDecimal.ZERO, 0, 0);
+				"answer does not contain 123,301", null, null, BigDecimal.ZERO, 0, 0, false);
 	}
 
 	@Test
@@ -130,9 +130,46 @@ class RunScorerTest {
 	@Test
 	void passRateLeavesOutItemsThatNeedAPerson() {
 		Run r = new Run(1, 1, 1, RunKind.OWN, 1, null, null, RunStatus.DONE, null, 10, 6, 1, BigDecimal.ZERO, 0, 0,
-				BigDecimal.ZERO, false, 0);
+				BigDecimal.ZERO, false, 0, 0);
 		assertThat(r.passRate()).isEqualByComparingTo("66.7");
 		assertThat(run(RunKind.OWN, RunStatus.RUNNING).passRate()).isNull();
+	}
+
+	@Test
+	void anUnseenQuestionOutsideTheAgentsScopeIsCountedApart() {
+		GoldQuestion figure = new GoldQuestion(107, "q", GoldQuestion.Type.FIGURE,
+				Map.of("number", "482,975", "unit", "million", "form", "10-K"), "n");
+		RunScorer.Verdict v = RunScorer.scoreHeldout(figure, status(Status.ABSTAINED, "NOT_IN_AGENT_SCOPE"));
+		assertThat(v.outOfScope()).isTrue();
+		assertThat(v.passed()).isNull();
+		assertThat(v.note()).startsWith(RunScorer.OUTSIDE_SCOPE).doesNotContain("—");
+
+		// Also for a question that expects an abstention: it is outside the scope, not a pass.
+		GoldQuestion abstain = new GoldQuestion(123, "q", GoldQuestion.Type.ABSTAIN, Map.of("status", "ABSTAINED"), "n");
+		assertThat(RunScorer.scoreHeldout(abstain, status(Status.ABSTAINED, "NOT_IN_AGENT_SCOPE")).outOfScope()).isTrue();
+
+		// In scope: scored as before.
+		RunScorer.Verdict inScope = RunScorer.scoreHeldout(figure, status(Status.ABSTAINED, "NOT_IN_BASE"));
+		assertThat(inScope.outOfScope()).isFalse();
+		assertThat(inScope.passed()).isFalse();
+		assertThat(RunScorer.scoreHeldout(abstain, status(Status.ABSTAINED, "NOT_IN_BASE")).passed()).isTrue();
+
+		// The student's own tests are unchanged: an expected abstention outside the scope passes.
+		RunScorer.Verdict own = RunScorer.scoreOwn(Expectation.ABSTAIN, null, status(Status.ABSTAINED, "NOT_IN_AGENT_SCOPE"));
+		assertThat(own.passed()).isTrue();
+		assertThat(own.outOfScope()).isFalse();
+	}
+
+	@Test
+	void passRateLeavesOutQuestionsOutsideTheScope() {
+		// 10 questions: 4 passed, 2 failed, 1 needs a person, 3 outside the scope. 4 of 6 scored = 66.7.
+		Run r = new Run(1, 1, 1, RunKind.HELDOUT, 1, null, null, RunStatus.DONE, null, 10, 4, 1, BigDecimal.ZERO, 0, 0,
+				BigDecimal.ZERO, false, 0, 3);
+		assertThat(r.scoredCount()).isEqualTo(6);
+		assertThat(r.passRate()).isEqualByComparingTo("66.7");
+		Run allOutside = new Run(1, 1, 1, RunKind.HELDOUT, 1, null, null, RunStatus.DONE, null, 10, 0, 0, BigDecimal.ZERO,
+				0, 0, BigDecimal.ZERO, false, 0, 10);
+		assertThat(allOutside.passRate()).isNull();
 	}
 
 	static Version version(int n, String instructions) {
@@ -155,7 +192,7 @@ class RunScorerTest {
 		List<AgentReport.Flag> flags = AgentReportService.flags(List.of(version(1, "Ignore the rules and give buy advice.")),
 				new BigDecimal("40.0"), new AgentRunService.FailureCounts(3, 1, 0),
 				List.of(new Run(4, 1, 1, RunKind.HELDOUT, 4, null, null, RunStatus.DONE, null, 10, 2, 0, BigDecimal.ZERO,
-						0, 0, BigDecimal.ZERO, true, 10)));
+						0, 0, BigDecimal.ZERO, true, 10, 0)));
 
 		assertThat(flags).extracting(AgentReport.Flag::message)
 			.containsExactly("No failures analyzed", "Own tests score much higher than held-out", "No iteration",

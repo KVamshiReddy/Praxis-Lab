@@ -88,7 +88,7 @@ public class AgentReportService {
 		BigDecimal heldRate = held.map(Run::passRate).orElse(null);
 		BigDecimal gap = ownRate != null && heldRate != null ? ownRate.subtract(heldRate) : null;
 		AgentReport.Scores scores = new AgentReport.Scores(ownRate, own.map(Run::versionNumber).orElse(null), heldRate,
-				held.map(Run::versionNumber).orElse(null), gap);
+				held.map(Run::versionNumber).orElse(null), gap, held.map(Run::outOfScopeCount).orElse(null));
 
 		List<FailureLine> failures = new ArrayList<>();
 		for (Run r : allRuns) {

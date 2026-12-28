@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 import com.praxis.lab.agent.AgentRecords.Expectation;
 import com.praxis.lab.tutor.TutorResponse;
 import com.praxis.lab.tutor.TutorResponse.Status;
+import com.praxis.lab.tutor.TutorService;
 import com.praxis.lab.tutor.gold.GoldQuestion;
 import com.praxis.lab.tutor.gold.GoldScorer;
 
@@ -14,7 +15,15 @@ public final class RunScorer {
 
 	public static final String NEEDS_HUMAN_CHECK = "needs human check";
 
-	public record Verdict(Boolean passed, String note) {
+	public static final String OUTSIDE_SCOPE = "outside your scope";
+
+	/** outOfScope: an unseen question outside the agent's companies; passed is null and it is not scored. */
+	public record Verdict(Boolean passed, String note, boolean outOfScope) {
+
+		public Verdict(Boolean passed, String note) {
+			this(passed, note, false);
+		}
+
 	}
 
 	/** A number like 478,834 or $0.62 or 48.8%: matched the way the gold scorer matches numbers. */
@@ -56,6 +65,10 @@ public final class RunScorer {
 
 	/** A held-out question, with the same rules as the gold set. False premise questions need a person. */
 	public static Verdict scoreHeldout(GoldQuestion q, TutorResponse r) {
+		if (r.status() == Status.ABSTAINED && TutorService.NOT_IN_AGENT_SCOPE.equals(r.reason())) {
+			return new Verdict(null, OUTSIDE_SCOPE + ": the question is about a company this agent does not cover, so "
+					+ "it is not counted in the pass rate", true);
+		}
 		GoldScorer.Score s = GoldScorer.score(q, r);
 		String note = s.detail() + (s.warning() == null ? "" : "; note: " + s.warning());
 		return switch (s.verdict()) {

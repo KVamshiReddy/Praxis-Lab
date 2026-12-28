@@ -57,11 +57,14 @@ public final class AgentRecords {
 	public record Run(long id, long agentVersionId, int versionNumber, RunKind kind, int runNumber, Instant startedAt,
 			Instant finishedAt, RunStatus status, String statusMessage, int questionCount, int passedCount,
 			int needsCheckCount, BigDecimal costUsd, int inputTokens, int outputTokens, BigDecimal estimatedMaxUsd,
-			boolean contaminated, int seenCount) {
+			boolean contaminated, int seenCount, int outOfScopeCount) {
 
-		/** Items with an automatic verdict; items a person must check are left out so they do not inflate the score. */
+		/**
+		 * Items with an automatic verdict. Items a person must check, and unseen questions outside the agent's
+		 * companies, are left out so they do not change the score.
+		 */
 		public int scoredCount() {
-			return questionCount - needsCheckCount;
+			return questionCount - needsCheckCount - outOfScopeCount;
 		}
 
 		/** Percent of scored items that passed, one decimal, or null when nothing was scored. */
@@ -76,12 +79,13 @@ public final class AgentRecords {
 
 	/**
 	 * questionRef: "case-&lt;test case id&gt;" or "heldout-&lt;question id&gt;". status is null until the question has been
-	 * asked. passed is null when a person must judge it.
+	 * asked. passed is null when a person must judge it, and when outOfScope is true (an unseen question the agent
+	 * abstained on as outside its companies, not counted in the pass rate).
 	 */
 	public record RunItem(long id, long runId, int position, String questionRef, String questionType,
 			String questionText, Expectation expectation, String expectedText, String answerText, String status,
 			String reason, List<Long> citationChunkIds, Boolean passed, String scoreNote, FailureTag failureTag,
-			String failureExplanation, BigDecimal costUsd, int inputTokens, int outputTokens) {
+			String failureExplanation, BigDecimal costUsd, int inputTokens, int outputTokens, boolean outOfScope) {
 
 		public boolean failed() {
 			return Boolean.FALSE.equals(passed);

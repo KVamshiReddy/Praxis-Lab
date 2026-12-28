@@ -64,13 +64,13 @@ public class AgentRunService {
 	public record ItemView(long id, int position, String questionRef, String questionType, String questionText,
 			Expectation expectation, String expectedText, String answerText, String status, String reason,
 			List<Long> citationChunkIds, Boolean passed, String scoreNote, FailureTag failureTag,
-			String failureExplanation, BigDecimal costUsd) {
+			String failureExplanation, BigDecimal costUsd, boolean outOfScope) {
 	}
 
 	public record RunLine(long id, long agentId, int versionNumber, RunKind kind, int runNumber, RunStatus status,
 			String statusMessage, Instant startedAt, Instant finishedAt, int questionCount, int answeredCount,
 			int passedCount, int needsCheckCount, BigDecimal passRate, BigDecimal costUsd, BigDecimal estimatedMaxUsd,
-			boolean contaminated, int seenCount, String contaminatedNote) {
+			boolean contaminated, int seenCount, String contaminatedNote, int outOfScopeCount) {
 	}
 
 	/** expectedHidden: true while a held-out run is not DONE; expected answers and score notes are left out. */
@@ -99,7 +99,8 @@ public class AgentRunService {
 
 	public record Summary(long agentId, int versionCount, RunLine latestOwnRun, RunLine latestHeldoutRun,
 			BigDecimal ownPassRate, BigDecimal heldoutPassRate, BigDecimal gapPoints, String gapWarning,
-			boolean contaminated, String contaminatedNote, int unseenLeft, FailureCounts failures) {
+			boolean contaminated, String contaminatedNote, int unseenLeft, FailureCounts failures,
+			Integer heldoutOutsideScope) {
 	}
 
 	private final JdbcAgentStore store;
@@ -226,7 +227,8 @@ public class AgentRunService {
 				RunScorer.Verdict verdict = score(item, r);
 				store.recordItem(item.id(), new ItemResult(r.answer(), r.status().name(), r.reason(),
 						r.citations().stream().map(TutorResponse.Citation::chunkId).toList(), verdict.passed(),
-						verdict.note(), r.usage().costUsd(), r.usage().inputTokens(), r.usage().outputTokens()));
+						verdict.note(), r.usage().costUsd(), r.usage().inputTokens(), r.usage().outputTokens(),
+						verdict.outOfScope()));
 			}
 		}
 		catch (TutorService.ModelUnavailableException e) {
@@ -289,7 +291,7 @@ public class AgentRunService {
 		return new ItemView(i.id(), i.position(), i.questionRef(), hide ? null : i.questionType(), i.questionText(),
 				hide ? null : i.expectation(), hide ? null : i.expectedText(), i.answerText(), i.status(), i.reason(),
 				i.citationChunkIds(), i.passed(), hide ? null : i.scoreNote(), i.failureTag(), i.failureExplanation(),
-				i.costUsd());
+				i.costUsd(), i.outOfScope());
 	}
 
 	RunLine line(long agentId, Run r) {
@@ -298,7 +300,8 @@ public class AgentRunService {
 				: answeredCount(r);
 		return new RunLine(r.id(), agentId, r.versionNumber(), r.kind(), r.runNumber(), r.status(), r.statusMessage(),
 				r.startedAt(), r.finishedAt(), r.questionCount(), answered, r.passedCount(), r.needsCheckCount(),
-				r.passRate(), r.costUsd(), r.estimatedMaxUsd(), r.contaminated(), r.seenCount(), contaminatedNote(r));
+				r.passRate(), r.costUsd(), r.estimatedMaxUsd(), r.contaminated(), r.seenCount(), contaminatedNote(r),
+				r.outOfScopeCount());
 	}
 
 	private int answeredCount(Run r) {
@@ -429,7 +432,8 @@ public class AgentRunService {
 		return new Summary(agentId, store.versions(agentId).size(), own.map(r -> line(agentId, r)).orElse(null),
 				held.map(r -> line(agentId, r)).orElse(null), ownRate, heldRate, gap, warning,
 				held.map(Run::contaminated).orElse(false), held.map(AgentRunService::contaminatedNote).orElse(null),
-				pool.size() - store.seenQuestions(agentId).size(), failureCounts(latestItems));
+				pool.size() - store.seenQuestions(agentId).size(), failureCounts(latestItems),
+				held.map(Run::outOfScopeCount).orElse(null));
 	}
 
 	static Optional<Run> latestDone(List<Run> runs, RunKind kind) {
