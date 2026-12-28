@@ -44,13 +44,24 @@ public class GoldRunner implements ApplicationRunner {
 	private final UsageLedger ledger;
 	private final Path questionsFile;
 	private final Path reportsDir;
+	/** Question ids to run; empty runs all. */
+	private final java.util.Set<Integer> onlyIds;
 
 	public GoldRunner(TutorService tutor, UsageLedger ledger, @Value("${praxis.gold-file}") String questionsFile,
-			@Value("${praxis.gold-reports-dir}") String reportsDir) {
+			@Value("${praxis.gold-reports-dir}") String reportsDir, @Value("${praxis.gold-ids:}") String onlyIds) {
 		this.tutor = tutor;
 		this.ledger = ledger;
 		this.questionsFile = Path.of(questionsFile);
 		this.reportsDir = Path.of(reportsDir);
+		this.onlyIds = parseIds(onlyIds);
+	}
+
+	static java.util.Set<Integer> parseIds(String ids) {
+		return java.util.Arrays.stream(ids == null ? new String[0] : ids.split(","))
+			.map(String::strip)
+			.filter(x -> !x.isEmpty())
+			.map(Integer::valueOf)
+			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 	}
 
 	@Override
@@ -59,6 +70,9 @@ public class GoldRunner implements ApplicationRunner {
 			.orElseThrow(() -> new IllegalStateException("seeded gold runner student is missing (V7 migration)"));
 		List<Row> rows = new ArrayList<>();
 		for (GoldQuestion q : GoldSet.load(questionsFile)) {
+			if (!onlyIds.isEmpty() && !onlyIds.contains(q.id())) {
+				continue;
+			}
 			try {
 				TutorService.Traced t = tutor.askTraced(student, q.question());
 				rows.add(new Row(q, t, GoldScorer.score(q, t.response()), null));

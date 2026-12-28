@@ -164,6 +164,7 @@ class TutorServiceTest {
 		assertThat(r.citations()).extracting(TutorResponse.Citation::n).containsExactly(1, 2);
 		assertThat(r.citations().get(1).contextHeader()).isEqualTo("Apple Inc. | 10-K | FY ended 2026-09-26 | Item 1A Risk Factors");
 		assertThat(r.citations().get(1).snippet()).isEqualTo("The Company depends on component suppliers.");
+		assertThat(r.citations().get(1).text()).isEqualTo("The Company depends on component suppliers.");
 		assertThat(ledger.rows).singleElement().satisfies(row -> assertThat(row.action()).isEqualTo("tutor.ask.answered"));
 	}
 
@@ -366,6 +367,17 @@ class TutorServiceTest {
 		assertThat(TutorPrompt.SYSTEM).contains("for the company and the year or period asked")
 			.contains("conflicts with the passages, say so and give the correct one")
 			.contains("For comparisons, use the same fiscal year for every company");
+	}
+
+	@Test
+	void passageTextKeepsLineBreaksAndIsCutAt4000Characters() {
+		assertThat(TutorService.passageText("  Table: Net sales\nNet sales | 2026 | 478,834\n")).isEqualTo(
+				"Table: Net sales\nNet sales | 2026 | 478,834");
+		String exact = "x".repeat(4000);
+		assertThat(TutorService.passageText(exact)).isEqualTo(exact);
+		String cut = TutorService.passageText("y".repeat(4500));
+		assertThat(cut).hasSize(4003).endsWith("y...").startsWith("y".repeat(4000));
+		assertThat(TutorService.passageText(null)).isEmpty();
 	}
 
 }

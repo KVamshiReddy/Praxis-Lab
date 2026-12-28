@@ -278,4 +278,12 @@ class GoldScorerTest {
 		assertThat(run(FIGURE, "Apple's total net sales were $478,834 million in fiscal 2026 [1].", STATEMENT).warning()).isNull();
 	}
 
+	@Test
+	void goldRunnerIdFilter() {
+		assertThat(GoldRunner.parseIds("")).isEmpty();
+		assertThat(GoldRunner.parseIds(null)).isEmpty();
+		assertThat(GoldRunner.parseIds("18")).containsExactly(18);
+		assertThat(GoldRunner.parseIds(" 18, 33 ")).containsExactlyInAnyOrder(18, 33);
+	}
+
 }

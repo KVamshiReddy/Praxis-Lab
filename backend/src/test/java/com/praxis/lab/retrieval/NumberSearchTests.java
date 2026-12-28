@@ -97,4 +97,27 @@ class NumberSearchTests {
 		assertThat(top.subList(first10Q, top.size())).allMatch(c -> !c.contextHeader().contains("| 10-K |"));
 	}
 
+	/**
+	 * Gold Q18: the firm's total assets are on the balance sheet ("Total assets(a) | 2025 | $4,424,900"); the
+	 * Commercial & Investment Bank segment table in MD&A has "Total assets | 2025 | $2,142,534". A firm-wide balance
+	 * sheet (Item 8, or the MD&A balance sheet analysis, which repeats it) must come first, and the segment table after.
+	 */
+	@org.junit.jupiter.api.Test
+	void totalAssetsAtADateComeFromTheBalanceSheetFirst() {
+		List<RetrievedChunk> results = questionSearch
+			.search("What were JPMorgan's total assets at December 31, 2025?", List.of(), null, 6)
+			.groups()
+			.get(0)
+			.results();
+		RetrievedChunk first = results.get(0);
+		assertThat(first.match()).isEqualTo("figure");
+		assertThat(first.contextHeader()).contains("| 10-K |");
+		assertThat(first.text()).containsPattern("Total assets(\\(a\\))? \\| 2025 \\| \\$4,424,900");
+		int segment = java.util.stream.IntStream.range(0, results.size())
+			.filter(i -> results.get(i).text().contains("$2,142,534"))
+			.findFirst()
+			.orElse(results.size());
+		assertThat(segment).isGreaterThan(0);
+	}
+
 }

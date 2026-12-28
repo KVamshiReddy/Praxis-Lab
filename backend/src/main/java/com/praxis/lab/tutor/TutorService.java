@@ -38,6 +38,7 @@ public class TutorService {
 	/** Characters per token used only to estimate a call's worst-case cost for the cap check (conservative). */
 	private static final int CHARS_PER_TOKEN_ESTIMATE = 3;
 	private static final int SNIPPET_CHARS = 240;
+	static final int PASSAGE_CHARS = 4000;
 
 	private static final Logger log = LoggerFactory.getLogger(TutorService.class);
 
@@ -232,8 +233,15 @@ public class TutorService {
 	private static List<Citation> citations(Set<Integer> cited, List<RetrievedChunk> passages) {
 		return cited.stream().map(n -> {
 			RetrievedChunk c = passages.get(n - 1);
-			return new Citation(n, c.registryNo(), c.sourceTitle(), c.section(), c.contextHeader(), snippet(c.text()));
+			return new Citation(n, c.registryNo(), c.sourceTitle(), c.section(), c.contextHeader(), snippet(c.text()),
+					passageText(c.text()));
 		}).toList();
+	}
+
+	/** The passage as shown to the student: line breaks kept, cut at {@value #PASSAGE_CHARS} characters. */
+	static String passageText(String text) {
+		String t = text == null ? "" : text.strip();
+		return t.length() <= PASSAGE_CHARS ? t : t.substring(0, PASSAGE_CHARS).stripTrailing() + "...";
 	}
 
 	static String snippet(String text) {

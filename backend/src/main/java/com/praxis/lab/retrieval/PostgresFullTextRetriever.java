@@ -43,8 +43,8 @@ public class PostgresFullTextRetriever implements Retriever {
 	/** Score multiplier for number questions: income statements, then figure tables, then MD&amp;A. */
 	static final String NUMBER_BOOST = """
 			CASE
-			  WHEN c.heading ~* '(statements? of (operations|income|earnings)|\\mincome statements?\\M)'
-			       AND c.heading !~* 'comprehensive' THEN 3.0
+			  WHEN c.heading ~* '(statements? of (operations|income|earnings)|\\mincome statements?\\M|\\mbalance sheets?\\M|statements? of financial (position|condition))'
+			       AND c.heading !~* '(comprehensive|average)' THEN 3.0
 			  WHEN c.text LIKE 'Table:%' AND coalesce(c.heading, '') ~*
 			       '(segment|net sales|revenue|results of operations|financial highlights|products and services)' THEN 2.0
 			  WHEN c.section ~* 'MD&A' THEN 1.5
@@ -70,7 +70,10 @@ public class PostgresFullTextRetriever implements Retriever {
 			"higher", "highest", "lower", "lowest", "larger", "largest", "smaller", "smallest", "bigger", "greater",
 			"more", "less", "difference");
 	private static final Set<String> NOT_A_MEASURE = Set.of("how", "much", "many", "was", "were", "dollars", "dollar",
-			"usd", "million", "millions", "billion", "billions");
+			"usd", "million", "millions", "billion", "billions",
+			// dates ("at December 31, 2025") name the column, not the row
+			"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+			"november", "december");
 
 	private static final String SELECT = """
 			SELECT c.id, c.source_id, s.registry_no, s.company_or_publisher, s.title, c.section, c.context_header,
@@ -187,7 +190,8 @@ public class PostgresFullTextRetriever implements Retriever {
 			return null;
 		}
 		String column = year == null ? "[^\\n|]*" : "[^\\n|]*\\m" + year + "\\M[^\\n|]*";
-		return "(^|\\n)\\s*(total\\s+)?" + String.join("\\s+", measure) + "\\s*\\|" + column
+		// "(a)" or "(1)" after a row label is a footnote mark: "Total assets(a) | 2025 | $4,424,900"
+		return "(^|\\n)\\s*(total\\s+)?" + String.join("\\s+", measure) + "(\\s*\\([a-z0-9]\\))*\\s*\\|" + column
 				+ "\\|\\s*\\$?\\s*\\(?[0-9]";
 	}
 

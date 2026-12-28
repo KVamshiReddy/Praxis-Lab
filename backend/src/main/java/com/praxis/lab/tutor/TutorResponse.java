@@ -9,8 +9,12 @@ public record TutorResponse(Status status, String reason, String answer, List<Ci
 		ANSWERED, ABSTAINED, REFUSED
 	}
 
+	/**
+	 * snippet: the first 240 characters, whitespace collapsed. text: the full passage with its line breaks kept (one
+	 * table row per line), cut at 4,000 characters with "..." added.
+	 */
 	public record Citation(int n, Integer registryNo, String title, String section, String contextHeader,
-			String snippet) {
+			String snippet, String text) {
 	}
 
 	public record Usage(int inputTokens, int outputTokens, BigDecimal costUsd) {

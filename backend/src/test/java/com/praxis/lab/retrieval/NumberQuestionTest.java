@@ -78,4 +78,16 @@ class NumberQuestionTest {
 				List.of("higher")))).containsExactly(List.of("net"), List.of("income"), List.of("2026"));
 	}
 
+	@Test
+	void datesAreNotPartOfTheMeasureAndFootnoteMarksAreAllowed() {
+		String regex = PostgresFullTextRetriever.figureRowRegex(
+				List.of(List.of("total"), List.of("assets"), List.of("December"), List.of("31"), List.of("2025")));
+		java.util.regex.Pattern row = java.util.regex.Pattern.compile(regex.replace("\\m", "\\b").replace("\\M", "\\b"),
+				java.util.regex.Pattern.CASE_INSENSITIVE);
+		assertThat(row.matcher("Table: Consolidated balance sheets\nTotal assets(a) | 2025 | $4,424,900").find()).isTrue();
+		assertThat(row.matcher("\nTotal assets | 2025 | $2,142,534").find()).isTrue();
+		assertThat(row.matcher("\nTotal assets | 2024 | $4,002,814").find()).isFalse();
+		assertThat(regex).doesNotContainIgnoringCase("december");
+	}
+
 }
