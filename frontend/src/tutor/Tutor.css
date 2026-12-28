@@ -254,6 +254,8 @@
 }
 
 .passage-text {
+  /* Positioned, so a mark's offsetTop is measured from this box when scrolling it into view. */
+  position: relative;
   max-height: 360px;
   margin: 0;
   padding: 14px;

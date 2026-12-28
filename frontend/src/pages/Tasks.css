@@ -151,6 +151,7 @@
 }
 
 .checks .table-wrap {
+  container-type: inline-size;
   align-self: stretch;
   background: var(--ground);
 }
@@ -172,10 +173,12 @@
 }
 
 .checks-table .field {
-  min-width: 120px;
+  width: 100%;
+  min-width: 96px;
   padding: 6px 8px;
   font-size: 14px;
 }
+
 
 .checks-table td .field + .field {
   margin-top: 6px;
@@ -242,8 +245,8 @@
   padding-left: 20px;
 }
 
-/* Small screens: worksheet rows stack, with each cell labeled. */
-@media (max-width: 640px) {
+/* When the worksheet is narrow, each row stacks: the check name on top, then value, check and note. */
+@container (max-width: 760px) {
   .checks-table thead {
     position: absolute;
     width: 1px;
@@ -253,24 +256,39 @@
   }
 
   .checks-table,
-  .checks-table tbody,
-  .checks-table tr,
-  .checks-table td {
+  .checks-table tbody {
     display: block;
-    width: 100%;
   }
 
   .checks-table tr {
-    padding: 8px 4px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: 8px;
+    padding: 12px;
     border-bottom: 1px solid var(--rule);
   }
 
-  .checks-table td {
-    border: 0;
-    padding: 4px 8px;
+  .checks-table tr:last-child {
+    border-bottom: 0;
   }
 
-  .checks-table td[data-label]::before {
+  .checks-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .checks-table td:first-child {
+    grid-column: 1 / 4;
+  }
+
+  .checks-table td.remove-cell {
+    grid-column: 4;
+    grid-row: 1;
+    width: auto;
+  }
+
+  .checks-table td:not(:first-child)[data-label]::before {
     content: attr(data-label);
     display: block;
     margin-bottom: 2px;
@@ -279,6 +297,24 @@
   }
 
   .checks-table .field {
-    width: 100%;
+    min-width: 0;
+  }
+}
+
+@container (max-width: 420px) {
+  .checks-table tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .checks-table td:first-child {
+    grid-column: 1;
+  }
+
+  .checks-table td:not(:first-child):not(.remove-cell) {
+    grid-column: 1 / 3;
+  }
+
+  .checks-table td.remove-cell {
+    grid-column: 2;
   }
 }
